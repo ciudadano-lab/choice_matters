@@ -56,6 +56,7 @@ class TacticalModifier(StrictModel):
             "player.stamina",
             "player.stress",
             "player.thirst",
+            "clock.hour",
         }
         if value is not None and value not in allowed:
             raise ValueError(f"unsupported tactical modifier input {value!r}")
@@ -92,21 +93,17 @@ class TacticalCosts(StrictModel):
     noise: StrictInt = Field(default=0, ge=0)
 
 
-class TacticalOption(StrictModel):
-    id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
-    label: str
-    description: str
-    requirements: TacticalRequirements
-    costs: TacticalCosts
-    modifiers: tuple[TacticalModifier, ...] = ()
-    follow_up_effects: tuple[EffectRecord, ...] = ()
-    status: Literal["live", "draft"]
+class TacticalFollowUp(StrictModel):
+    on_outcome: tuple[Literal["evaded", "close_call", "hurt", "serious"], ...] = Field(
+        min_length=1,
+    )
+    effects: tuple[EffectRecord, ...] = Field(min_length=1)
 
     @model_validator(mode="after")
-    def validate_effects(self) -> TacticalOption:
+    def validate_effects(self) -> TacticalFollowUp:
         unknown = {
             effect.type
-            for effect in self.follow_up_effects
+            for effect in self.effects
             if effect.type not in _TACTICAL_EFFECT_TYPES
         }
         if unknown:
@@ -116,9 +113,21 @@ class TacticalOption(StrictModel):
         return self
 
 
+class TacticalOption(StrictModel):
+    id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    label: str
+    description: str
+    requirements: TacticalRequirements
+    costs: TacticalCosts
+    modifiers: tuple[TacticalModifier, ...] = ()
+    follow_up_effects: tuple[TacticalFollowUp, ...] = ()
+    status: Literal["live", "draft"]
+
+
 class TacticalOptionsContent(StrictModel):
     default_option: str
     max_location_noise: StrictInt = Field(gt=0)
+    max_location_danger: StrictInt = Field(gt=0)
     options: tuple[TacticalOption, ...]
 
     @model_validator(mode="after")

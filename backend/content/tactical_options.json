@@ -1,6 +1,7 @@
 {
   "default_option": "hold",
   "max_location_noise": 5,
+  "max_location_danger": 5,
   "options": [
     {
       "id": "investigate",
@@ -21,17 +22,39 @@
       "modifiers": [
         {
           "id": "careful_observation",
-          "input": "player.stamina",
-          "condition": "gte",
-          "threshold": 5,
-          "delta": -0.02,
+          "delta": -0.01,
           "explanation": "A quick assessment helps avoid the worst of the encounter."
+        },
+        {
+          "id": "observation_plan_quality",
+          "input": "plan_quality",
+          "per_unit": -0.03,
+          "explanation": "A stronger plan makes careful observation more useful."
+        },
+        {
+          "id": "observation_location_danger",
+          "input": "location.dangerLevel",
+          "per_unit": 0.012,
+          "max_units": 5,
+          "explanation": "Observing in dangerous places leaves less room to react."
+        },
+        {
+          "id": "observation_location_noise",
+          "input": "location.noise",
+          "per_unit": 0.012,
+          "max_units": 5,
+          "explanation": "Noise makes it harder to gather useful details."
         }
       ],
       "follow_up_effects": [
         {
-          "type": "discover_information",
-          "information": "A nearby detail may help explain the encounter."
+          "on_outcome": ["evaded", "close_call", "hurt", "serious"],
+          "effects": [
+            {
+              "type": "discover_information",
+              "information": "A nearby detail may help explain the encounter."
+            }
+          ]
         }
       ],
       "status": "live"
@@ -55,19 +78,44 @@
       "modifiers": [
         {
           "id": "stay_hidden",
-          "input": "player.stamina",
-          "condition": "gte",
-          "threshold": 5,
-          "delta": -0.04,
+          "delta": -0.045,
           "explanation": "Staying out of sight makes a safer outcome more likely."
+        },
+        {
+          "id": "hide_location_noise",
+          "input": "location.noise",
+          "per_unit": 0.025,
+          "max_units": 5,
+          "explanation": "It is harder to stay concealed in a noisy location."
+        },
+        {
+          "id": "hide_at_night",
+          "input": "clock.hour",
+          "condition": "gte",
+          "threshold": 20,
+          "delta": -0.02,
+          "explanation": "Darkness makes hiding more effective."
+        },
+        {
+          "id": "hide_before_day",
+          "input": "clock.hour",
+          "condition": "lte",
+          "threshold": 7,
+          "delta": -0.02,
+          "explanation": "Darkness makes hiding more effective."
         }
       ],
       "follow_up_effects": [
         {
-          "type": "change_location_stat",
-          "target": "location",
-          "stat": "noise",
-          "amount": -1
+          "on_outcome": ["evaded", "close_call", "hurt", "serious"],
+          "effects": [
+            {
+              "type": "change_location_stat",
+              "target": "location",
+              "stat": "noise",
+              "amount": -1
+            }
+          ]
         }
       ],
       "status": "live"
@@ -97,14 +145,60 @@
       "modifiers": [
         {
           "id": "ambush",
-          "input": "player.stamina",
-          "condition": "gte",
-          "threshold": 10,
-          "delta": -0.03,
+          "delta": 0.02,
           "explanation": "A prepared first move helps limit the danger."
+        },
+        {
+          "id": "ambush_plan_quality",
+          "input": "plan_quality",
+          "per_unit": -0.1,
+          "explanation": "A well-prepared ambush is more likely to succeed."
+        },
+        {
+          "id": "ambush_noise",
+          "input": "location.noise",
+          "per_unit": 0.01,
+          "max_units": 5,
+          "explanation": "Noise can give away an ambush."
+        },
+        {
+          "id": "ambush_low_health",
+          "input": "player.health",
+          "condition": "lte",
+          "threshold": 40,
+          "delta": 0.04,
+          "explanation": "A weakened ambusher is more likely to be hurt."
         }
       ],
-      "follow_up_effects": [],
+      "follow_up_effects": [
+        {
+          "on_outcome": ["evaded"],
+          "effects": [
+            {
+              "type": "change_location_stat",
+              "target": "location",
+              "stat": "dangerLevel",
+              "amount": -1
+            },
+            {
+              "type": "change_resource",
+              "resource": "food",
+              "amount": 1
+            }
+          ]
+        },
+        {
+          "on_outcome": ["hurt", "serious"],
+          "effects": [
+            {
+              "type": "change_stat",
+              "target": "actor",
+              "stat": "health",
+              "amount": -5
+            }
+          ]
+        }
+      ],
       "status": "live"
     },
     {
@@ -130,20 +224,36 @@
       "modifiers": [
         {
           "id": "take_cover",
-          "input": "player.stamina",
-          "condition": "gte",
-          "threshold": 5,
-          "delta": -0.04,
+          "delta": 0.02,
           "explanation": "Temporary cover reduces the chance of a serious injury."
+        },
+        {
+          "id": "barricade_companions",
+          "input": "player.companion_count",
+          "per_unit": -0.02,
+          "max_units": 3,
+          "explanation": "Companions make it easier to build and use cover."
+        },
+        {
+          "id": "barricade_danger",
+          "input": "location.dangerLevel",
+          "per_unit": -0.005,
+          "max_units": 5,
+          "explanation": "Cover is most useful where danger is high."
         }
       ],
       "follow_up_effects": [
         {
-          "type": "set_flag",
-          "target": "location",
-          "flag": "fortified",
-          "value": 1,
-          "duration_days": 2
+          "on_outcome": ["evaded", "close_call", "hurt", "serious"],
+          "effects": [
+            {
+              "type": "set_flag",
+              "target": "location",
+              "flag": "fortified",
+              "value": 1,
+              "duration_days": 2
+            }
+          ]
         }
       ],
       "status": "live"
@@ -167,14 +277,37 @@
       "modifiers": [
         {
           "id": "escape",
-          "input": "player.stamina",
-          "condition": "gte",
-          "threshold": 10,
-          "delta": -0.03,
+          "delta": 0.025,
           "explanation": "Moving quickly helps avoid the worst consequences."
+        },
+        {
+          "id": "escape_location_danger",
+          "input": "location.dangerLevel",
+          "per_unit": -0.025,
+          "max_units": 5,
+          "explanation": "Escaping is more valuable when danger is high."
+        },
+        {
+          "id": "escape_location_noise",
+          "input": "location.noise",
+          "per_unit": 0.01,
+          "max_units": 5,
+          "explanation": "Noise makes a hurried escape more hazardous."
         }
       ],
-      "follow_up_effects": [],
+      "follow_up_effects": [
+        {
+          "on_outcome": ["hurt", "serious"],
+          "effects": [
+            {
+              "type": "change_location_stat",
+              "target": "location",
+              "stat": "noise",
+              "amount": 1
+            }
+          ]
+        }
+      ],
       "status": "live"
     },
     {
@@ -196,14 +329,63 @@
       "modifiers": [
         {
           "id": "direct_fight",
-          "input": "player.stamina",
-          "condition": "gte",
-          "threshold": 10,
-          "delta": 0.03,
+          "delta": 0.02,
           "explanation": "A direct confrontation increases the chance of being hurt."
+        },
+        {
+          "id": "fight_plan_quality",
+          "input": "plan_quality",
+          "per_unit": -0.025,
+          "explanation": "A stronger plan makes a direct fight safer."
+        },
+        {
+          "id": "fight_companions",
+          "input": "player.companion_count",
+          "per_unit": -0.015,
+          "max_units": 3,
+          "explanation": "Companions can support one another in a fight."
+        },
+        {
+          "id": "fight_low_health",
+          "input": "player.health",
+          "condition": "lte",
+          "threshold": 40,
+          "delta": 0.04,
+          "explanation": "Low health makes a direct fight more dangerous."
+        },
+        {
+          "id": "fight_high_health",
+          "input": "player.health",
+          "condition": "gte",
+          "threshold": 80,
+          "delta": -0.015,
+          "explanation": "Good health helps withstand a direct fight."
         }
       ],
-      "follow_up_effects": [],
+      "follow_up_effects": [
+        {
+          "on_outcome": ["evaded"],
+          "effects": [
+            {
+              "type": "change_location_stat",
+              "target": "location",
+              "stat": "dangerLevel",
+              "amount": -1
+            }
+          ]
+        },
+        {
+          "on_outcome": ["hurt", "serious"],
+          "effects": [
+            {
+              "type": "change_stat",
+              "target": "actor",
+              "stat": "health",
+              "amount": -5
+            }
+          ]
+        }
+      ],
       "status": "live"
     },
     {
@@ -227,19 +409,53 @@
       "modifiers": [
         {
           "id": "steady_breath",
+          "delta": 0.015,
+          "explanation": "Eating helps maintain composure under pressure."
+        },
+        {
+          "id": "eat_when_hungry",
           "input": "player.hunger",
           "condition": "gte",
-          "threshold": 1,
-          "delta": -0.01,
-          "explanation": "Eating helps maintain composure under pressure."
+          "threshold": 70,
+          "delta": -0.035,
+          "explanation": "Food is more useful when hunger is high."
+        },
+        {
+          "id": "eat_when_not_hungry",
+          "input": "player.hunger",
+          "condition": "lte",
+          "threshold": 30,
+          "delta": 0.015,
+          "explanation": "Using scarce food is less worthwhile when hunger is low."
+        },
+        {
+          "id": "eat_low_health",
+          "input": "player.health",
+          "condition": "lte",
+          "threshold": 40,
+          "delta": -0.04,
+          "explanation": "Food can help a weakened survivor stay steady."
+        },
+        {
+          "id": "eat_high_health",
+          "input": "player.health",
+          "condition": "gte",
+          "threshold": 80,
+          "delta": 0.025,
+          "explanation": "Food is less urgent when health is good."
         }
       ],
       "follow_up_effects": [
         {
-          "type": "change_stat",
-          "target": "actor",
-          "stat": "hunger",
-          "amount": -10
+          "on_outcome": ["evaded", "close_call", "hurt", "serious"],
+          "effects": [
+            {
+              "type": "change_stat",
+              "target": "actor",
+              "stat": "hunger",
+              "amount": -10
+            }
+          ]
         }
       ],
       "status": "live"

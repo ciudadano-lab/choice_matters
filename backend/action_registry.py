@@ -71,8 +71,13 @@ class EffectRecord(StrictModel):
             self.stat is None or self.amount is None
         ):
             raise ValueError("change_location_stat requires stat and amount")
-        if self.type == "change_location_stat" and self.stat != "noise":
-            raise ValueError("change_location_stat currently supports only noise")
+        if self.type == "change_location_stat" and self.stat not in {
+            "noise",
+            "dangerLevel",
+        }:
+            raise ValueError(
+                "change_location_stat supports noise and dangerLevel"
+            )
         if self.type == "discover_information" and not self.information:
             raise ValueError("discover_information requires information")
         if self.duration_days is not None:

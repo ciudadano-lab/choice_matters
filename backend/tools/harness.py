@@ -33,6 +33,7 @@ from simulation_engine import StructuredAction
 from world_state import WorldState, generate_initial_world_state
 from world_tick import WorldEventQueue, WorldTick
 from world_content import load_world_content
+from tactical_options import load_tactical_options
 
 
 TARGET_MEAN_DAYS_BETWEEN_WORLD_PAUSES = (5.0, 10.0)
@@ -344,6 +345,7 @@ def _run_game(payload: dict[str, Any]) -> dict[str, Any]:
     game_days: list[dict[str, Any]] = []
     daily_rows: list[dict[str, Any]] = []
     window_snapshots: list[dict[str, Any]] = []
+    option_usage_counts: dict[str, int] = {}
 
     for day_index in range(days):
         simulated_day = day_index + 1
@@ -403,6 +405,11 @@ def _run_game(payload: dict[str, Any]) -> dict[str, Any]:
                 bot=bot,
                 library=library,
             )
+            chosen_option = record.get("chosenOption")
+            if isinstance(chosen_option, str):
+                option_usage_counts[chosen_option] = (
+                    option_usage_counts.get(chosen_option, 0) + 1
+                )
             gates = [
                 step for step in record["rollLog"]
                 if step.get("kind") == "gate"
@@ -523,6 +530,7 @@ def _run_game(payload: dict[str, Any]) -> dict[str, Any]:
         "days": game_days,
         "windows": window_snapshots,
         "per_day": daily_rows,
+        "option_usage_counts": option_usage_counts,
     }
 
 
@@ -579,6 +587,11 @@ def _aggregate(
         game_results,
         key=lambda item: (item["bot"], item["players"], item["seed"]),
     )
+    option_ids = [
+        option.id
+        for option in load_tactical_options().options
+        if option.status == "live"
+    ]
     groups = []
     for bot in bots:
         for player_count in players:
@@ -720,6 +733,13 @@ def _aggregate(
                 "encounters": encounters_total,
                 "encounter_outcome_counts": encounter_outcome_counts,
                 "encounter_injuries": encounter_injuries,
+                "option_usage_counts": {
+                    option_id: sum(
+                        game.get("option_usage_counts", {}).get(option_id, 0)
+                        for game in group_games
+                    )
+                    for option_id in option_ids
+                },
                 "pause_rate_by_slot": slot_pause_rates,
                 "injuries_per_encounter": (
                     encounter_injuries / encounters_total
@@ -1711,7 +1731,24 @@ def _print_play_report(report: dict[str, Any], elapsed: float, game_count: int) 
         )
     _print_encounter_outcomes(report)
     _print_economy_health(report)
+    _print_tactical_option_usage(report)
     print(f"\n{game_count} games in {elapsed:.3f}s: {game_count / elapsed if elapsed else 0.0:.2f} games/second")
+
+
+def _print_tactical_option_usage(report: dict[str, Any]) -> None:
+    print("\nTactical option usage counts by bot and player count:")
+    option_ids = [
+        option.id
+        for option in load_tactical_options().options
+        if option.status == "live"
+    ]
+    for group in report["groups"]:
+        counts = group.get("option_usage_counts", {})
+        values = " ".join(
+            f"{option_id}={counts.get(option_id, 0)}"
+            for option_id in option_ids
+        )
+        print(f"{group['bot']} K={group['players']}: {values}")
 
 
 def _print_economy_health(report: dict[str, Any]) -> None:

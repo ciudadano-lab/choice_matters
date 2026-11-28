@@ -159,6 +159,7 @@ def _modifier_value(
     player: dict[str, Any],
     location: dict[str, Any],
     plan_quality: float,
+    current_time: str,
 ) -> float:
     input_name = modifier.get("input")
     if input_name is None:
@@ -175,10 +176,17 @@ def _modifier_value(
         value = _numeric(location.get("dangerLevel"), 0.0)
     elif input_name == "location.noise":
         value = _numeric(location.get("noise"), 0.0)
+    elif input_name == "clock.hour":
+        try:
+            value = float(current_time.split(":", maxsplit=1)[0])
+        except ValueError as error:
+            raise ValueError(
+                f"{_CONTENT_PATH}: invalid current time {current_time!r}"
+            ) from error
     else:
         raise ValueError(f"{_CONTENT_PATH}: unsupported modifier input {input_name!r}")
 
-    if "condition" in modifier:
+    if modifier.get("condition") is not None:
         threshold = float(modifier["threshold"])
         if modifier["condition"] == "lte":
             return float(modifier["delta"]) if value <= threshold else 0.0
@@ -289,7 +297,7 @@ def resolve_encounter(
     reasons: list[dict[str, str]] = []
     total_modifier = 0.0
     for modifier in config["modifiers"]:
-        delta = _modifier_value(modifier, player, location, quality)
+        delta = _modifier_value(modifier, player, location, quality, time_str)
         if delta == 0.0:
             continue
         total_modifier += delta
@@ -305,7 +313,13 @@ def resolve_encounter(
     if tactical_option is not None:
         for modifier in tactical_option.modifiers:
             modifier_data = modifier.model_dump(mode="python")
-            delta = _modifier_value(modifier_data, player, location, quality)
+            delta = _modifier_value(
+                modifier_data,
+                player,
+                location,
+                quality,
+                time_str,
+            )
             if delta == 0.0:
                 continue
             total_modifier += delta
@@ -394,7 +408,9 @@ def resolve_encounter(
         tactic_effects=(
             [
                 effect.model_dump(mode="json", exclude_none=True)
-                for effect in tactical_option.follow_up_effects
+                for follow_up in tactical_option.follow_up_effects
+                if outcome in follow_up.on_outcome
+                for effect in follow_up.effects
             ]
             if tactic_is_effective and tactical_option is not None
             else []
@@ -483,6 +499,40 @@ def _tactical_option(option_id: str) -> TacticalOption:
     raise ValueError(f"Unknown or unavailable tactical option {option_id!r}")
 
 
+def tactical_option_unavailability_reason(
+    pending: dict[str, Any],
+    current_state: Any,
+    option_id: Any,
+) -> str | None:
+    world = _state_dict(current_state)
+    player = _player_from(world, str(pending.get("playerId", "")))
+    if (
+        player is None
+        or player.get("alive", True) is False
+        or _numeric(player.get("health"), 100) <= 0
+    ):
+        return None
+    if not isinstance(option_id, str) or not option_id:
+        return "invalid_option_id"
+    option = next(
+        (
+            item
+            for item in load_tactical_options().options
+            if item.id == option_id and item.status == "live"
+        ),
+        None,
+    )
+    if option is None:
+        return "unknown_or_unavailable_option"
+    available_ids = {
+        item["id"]
+        for item in get_available_tactical_options(pending, current_state)
+    }
+    if option_id not in available_ids:
+        return "requirements_not_met"
+    return None
+
+
 def resolve_pending_encounter(
     pending: dict[str, Any],
     current_state: Any,
@@ -512,15 +562,20 @@ def resolve_pending_encounter(
     )
     tactical_option = None
     if chosen_option is not None:
-        tactical_option = _tactical_option(chosen_option)
-        available_ids = {
-            option["id"]
-            for option in get_available_tactical_options(pending, world)
-        }
-        if chosen_option not in available_ids:
+        unavailable_reason = tactical_option_unavailability_reason(
+            pending,
+            world,
+            chosen_option,
+        )
+        if unavailable_reason == "unknown_or_unavailable_option":
+            raise ValueError(f"Unknown or unavailable tactical option {chosen_option!r}")
+        if unavailable_reason == "requirements_not_met":
             raise ValueError(
                 f"Tactical option {chosen_option!r} requirements are not met"
             )
+        if unavailable_reason is not None:
+            raise ValueError(f"Invalid tactical option choice: {unavailable_reason}")
+        tactical_option = _tactical_option(chosen_option)
     return (
         resolve_encounter(
             world,

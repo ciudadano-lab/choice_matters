@@ -29,6 +29,7 @@ from encounter_resolution import (
     get_available_tactical_options,
     get_default_tactical_option_id,
     resolve_pending_encounter,
+    tactical_option_unavailability_reason,
 )
 from settlement_tick import SettlementTick
 from world_content import load_world_content
@@ -241,11 +242,18 @@ def _merge_pause_decisions(
 def _choice_for_pending(
     choices: dict[str, Any],
     encounter: PendingEncounter,
-) -> str | None:
-    choice = choices.get(encounter.player_id)
+) -> tuple[bool, Any]:
+    if encounter.player_id not in choices:
+        return False, None
+    choice = choices[encounter.player_id]
     if isinstance(choice, dict):
-        choice = choice.get("ambient" if encounter.is_ambient else "primary")
-    return choice if isinstance(choice, str) else None
+        if not set(choice).issubset({"primary", "ambient"}):
+            return True, choice
+        key = "ambient" if encounter.is_ambient else "primary"
+        if key not in choice:
+            return False, None
+        return True, choice[key]
+    return True, choice
 
 
 class WorldTick:
@@ -955,13 +963,24 @@ class WorldTick:
         use_bot_policy: bool,
     ) -> WorldState:
         for item in sorted(pending, key=lambda encounter: encounter.player_id):
-            choice = _choice_for_pending(choices, item)
-            if choice is None:
+            choice_supplied, choice = _choice_for_pending(choices, item)
+            if not choice_supplied:
                 choice = (
                     self._choose_tactical_option_for_bot(item, world)
                     if use_bot_policy
                     else get_default_tactical_option_id()
                 )
+            else:
+                fallback_reason = tactical_option_unavailability_reason(
+                    item.to_dict(),
+                    world,
+                    choice,
+                )
+                if fallback_reason is not None:
+                    slot_records[item.record_index]["chosenOptionFallback"] = (
+                        fallback_reason
+                    )
+                    choice = get_default_tactical_option_id()
             outcome, reason = resolve_pending_encounter(
                 item.to_dict(),
                 world,
@@ -1017,6 +1036,8 @@ class WorldTick:
             return get_default_tactical_option_id()
         priorities = {
             "careful": ("hide", "flee", "barricade", "hold"),
+            "careful_planned": ("hide", "flee", "barricade", "hold"),
+            "careful_sloppy": ("hide", "flee", "barricade", "hold"),
             "forager": ("eat", "investigate", "hide", "hold"),
             "builder": ("barricade", "hide", "hold"),
             "diplomat": ("investigate", "hide", "hold"),

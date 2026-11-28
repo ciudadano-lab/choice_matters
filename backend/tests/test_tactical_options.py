@@ -1,4 +1,5 @@
 import copy
+import itertools
 
 import pytest
 from pydantic import ValidationError
@@ -67,6 +68,34 @@ def _available_ids(world=None):
     }
 
 
+def _expected_tactical_value(option, outcome, world):
+    probabilities = outcome.probabilities
+    value = -probabilities["hurt"] - 2 * probabilities["serious"]
+    value -= option.costs.stamina * 0.001
+    value -= len(option.costs.items) * 0.02
+    value -= option.costs.noise * 0.004
+    hunger = world["players"][0].get("hunger", 0)
+    for follow_up in option.follow_up_effects:
+        chance = sum(probabilities[name] for name in follow_up.on_outcome)
+        for effect in follow_up.effects:
+            amount = effect.amount or 0
+            if effect.type == "change_location_stat" and effect.stat == "dangerLevel":
+                value -= chance * amount * 0.04
+            elif effect.type == "change_location_stat" and effect.stat == "noise":
+                value -= chance * amount * 0.004
+            elif effect.type == "change_stat" and effect.stat == "health":
+                value += chance * amount * 0.01
+            elif effect.type == "change_stat" and effect.stat == "hunger":
+                value += chance * min(max(hunger, 0), max(-amount, 0)) * 0.002
+            elif effect.type == "change_resource" and effect.resource == "food":
+                value += chance * amount * 0.015
+            elif effect.type == "discover_information":
+                value += chance * 0.02
+            elif effect.type == "set_flag" and effect.flag == "fortified":
+                value += chance * 0.015
+    return value
+
+
 def test_tactical_options_content_is_valid_and_default_is_available():
     content = load_tactical_options()
 
@@ -112,7 +141,23 @@ def test_tactical_effect_vocabulary_rejects_unknown_effect_types():
             "description": "Invalid option",
             "requirements": {},
             "costs": {},
-            "follow_up_effects": [{"type": "unknown_effect"}],
+            "follow_up_effects": [{
+                "on_outcome": ["evaded"],
+                "effects": [{"type": "unknown_effect"}],
+            }],
+            "status": "live",
+        })
+    with pytest.raises(ValidationError):
+        TacticalOption.model_validate({
+            "id": "invalid",
+            "label": "Invalid",
+            "description": "Invalid outcome",
+            "requirements": {},
+            "costs": {},
+            "follow_up_effects": [{
+                "on_outcome": ["impossible"],
+                "effects": [{"type": "change_stat", "target": "actor", "stat": "health", "amount": -1}],
+            }],
             "status": "live",
         })
 
@@ -315,11 +360,227 @@ def test_harness_bots_use_simple_deterministic_tactical_policies():
         "recordIndex": 0,
     })
 
-    assert WorldTick(seed=42, tactical_option_policy="careful")._choose_tactical_option_for_bot(
-        pending,
-        WorldState.from_dict(world),
-    ) == "hide"
+    for policy in ("careful", "careful_planned", "careful_sloppy"):
+        assert WorldTick(
+            seed=42,
+            tactical_option_policy=policy,
+        )._choose_tactical_option_for_bot(
+            pending,
+            WorldState.from_dict(world),
+        ) == "hide"
     assert WorldTick(seed=42, tactical_option_policy="aggressive")._choose_tactical_option_for_bot(
         pending,
         WorldState.from_dict(world),
     ) == "fight"
+
+
+def test_unavailable_choice_falls_back_after_another_player_spends_last_food():
+    world = _world()
+    second_player = copy.deepcopy(world["players"][0])
+    second_player["id"] = "player_2"
+    world["players"].append(second_player)
+    world["resources"]["food"] = 1
+    pending = [
+        PendingEncounter(
+            player_id=f"player_{index}",
+            action_id=f"eat-{index}",
+            action_type="search",
+            target="school",
+            parameters={},
+            day=4,
+            time="22:00",
+            seed=42,
+            plan_quality=0.0,
+            encounter_step="encounter",
+            step_index=0,
+            roll_log=[],
+            is_ambient=False,
+            outcome_tier="success",
+            record_index=index - 1,
+        )
+        for index in (1, 2)
+    ]
+    records = [
+        {"playerId": item.player_id, "injuries": 0}
+        for item in pending
+    ]
+
+    WorldTick(seed=42)._resolve_pending_encounters(
+        WorldState.from_dict(world),
+        pending,
+        records,
+        {"player_1": "eat", "player_2": "eat"},
+        use_bot_policy=False,
+    )
+
+    assert records[0]["chosenOption"] == "eat"
+    assert records[1]["chosenOption"] == "hold"
+    assert records[1]["chosenOptionFallback"] == "requirements_not_met"
+
+
+def test_unknown_choice_falls_back_and_records_why():
+    pending = PendingEncounter.from_dict({
+        **_pending(),
+        "encounterStep": "encounter",
+        "stepIndex": 0,
+        "rollLog": [],
+        "isAmbient": False,
+        "outcomeTier": "success",
+        "recordIndex": 0,
+    })
+    records = [{"playerId": pending.player_id, "injuries": 0}]
+
+    WorldTick(seed=42)._resolve_pending_encounters(
+        WorldState.from_dict(_world()),
+        [pending],
+        records,
+        {"player_1": "teleport"},
+        use_bot_policy=False,
+    )
+
+    assert records[0]["chosenOption"] == "hold"
+    assert records[0]["chosenOptionFallback"] == "unknown_or_unavailable_option"
+
+
+@pytest.mark.parametrize("option_id", ["fight", "ambush"])
+def test_fight_and_ambush_effects_depend_on_outcome(option_id):
+    world = _world()
+    world["locations"][0]["dangerLevel"] = 3
+    world["locations"][0]["flags"]["fortified"] = 1
+    world["resources"]["ammunition"] = 2
+
+    outcomes = {}
+    for desired in ("evaded", "hurt"):
+        for seed in range(1000):
+            pending = {**_pending(), "seed": seed}
+            result, reason = resolve_pending_encounter(
+                pending,
+                world,
+                chosen_option=option_id,
+            )
+            assert reason is None and result is not None
+            if result.outcome == desired:
+                outcomes[desired] = result
+                break
+    assert set(outcomes) == {"evaded", "hurt"}
+
+    evaded_world, reason = apply_pending_encounter(
+        copy.deepcopy(world),
+        "player_1",
+        outcomes["evaded"],
+    )
+    assert reason is None
+    assert evaded_world["locations"][0]["dangerLevel"] == 2
+    if option_id == "ambush":
+        assert evaded_world["resources"]["food"] == world["resources"]["food"] + 1
+
+    hurt_outcome = outcomes["hurt"]
+    hurt_world, reason = apply_pending_encounter(
+        copy.deepcopy(world),
+        "player_1",
+        hurt_outcome,
+    )
+    assert reason is None
+    assert hurt_world["players"][0]["health"] == (
+        100 + hurt_outcome.player_changes["health"] - 5
+    )
+
+
+def test_flee_only_adds_extra_noise_when_hurt():
+    world = _world()
+    world["locations"][0]["noise"] = 0
+    outcome = None
+    for seed in range(1000):
+        candidate, reason = resolve_pending_encounter(
+            {**_pending(), "seed": seed},
+            world,
+            chosen_option="flee",
+        )
+        assert reason is None and candidate is not None
+        if candidate.outcome == "hurt":
+            outcome = candidate
+            break
+    assert outcome is not None
+
+    updated, reason = apply_pending_encounter(
+        copy.deepcopy(world),
+        "player_1",
+        outcome,
+    )
+
+    assert reason is None
+    assert updated["locations"][0]["noise"] == 2
+    assert updated["players"][0]["stamina"] <= 92
+
+
+def test_tactical_options_have_situational_tradeoffs_against_hold():
+    content = load_tactical_options()
+    option_by_id = {option.id: option for option in content.options}
+    best_counts = {option.id: 0 for option in content.options}
+    beats_hold = {option.id: False for option in content.options if option.id != "hold"}
+    loses_to_hold = {option.id: False for option in content.options if option.id != "hold"}
+
+    for (
+        quality,
+        danger,
+        noise,
+        companions,
+        health,
+        hunger,
+        hour,
+        fortified,
+        supplies,
+    ) in itertools.product(
+        (-1.0, 1.0),
+        (0, 3, 5),
+        (0, 5),
+        (0, 3),
+        (30, 100),
+        (10, 100),
+        (12, 22),
+        (False, True),
+        (False, True),
+    ):
+        world = _world()
+        world["currentTime"] = f"{hour:02}:00"
+        world["players"][0]["health"] = health
+        world["players"][0]["hunger"] = hunger
+        world["players"][0]["entities"] = {
+            "companions": [{"id": f"companion-{index}"} for index in range(companions)]
+        }
+        world["players"][0]["stamina"] = 100 if supplies else 0
+        world["locations"][0]["dangerLevel"] = danger
+        world["locations"][0]["noise"] = noise
+        world["locations"][0]["flags"]["fortified"] = fortified
+        world["resources"].update({
+            "food": int(supplies),
+            "ammunition": int(supplies),
+            "building_materials": int(supplies),
+        })
+        pending = {**_pending(), "planQuality": quality, "time": world["currentTime"]}
+        available = {
+            item["id"]
+            for item in get_available_tactical_options(pending, world)
+        }
+        scores = {}
+        for option_id in available:
+            outcome, reason = resolve_pending_encounter(
+                pending,
+                world,
+                chosen_option=option_id,
+            )
+            assert reason is None and outcome is not None
+            scores[option_id] = _expected_tactical_value(
+                option_by_id[option_id],
+                outcome,
+                world,
+            )
+        best_option = max(scores, key=scores.get)
+        best_counts[best_option] += 1
+        for option_id in scores.keys() - {"hold"}:
+            beats_hold[option_id] |= scores[option_id] > scores["hold"]
+            loses_to_hold[option_id] |= scores[option_id] < scores["hold"]
+
+    assert all(best_counts[option_id] > 0 for option_id in best_counts)
+    assert all(beats_hold.values())
+    assert all(loses_to_hold.values())

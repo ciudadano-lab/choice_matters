@@ -1288,21 +1288,27 @@ class SimulationEngine:
         self, state: dict[str, Any], action: StructuredAction, result: dict[str, Any],
         effect: Any, additive: bool,
     ) -> None:
-        if effect.stat != "noise" or effect.amount is None:
+        if effect.stat not in {"noise", "dangerLevel"} or effect.amount is None:
             raise ValueError(
-                f"{action.actionType}: change_location_stat supports noise and requires amount"
+                f"{action.actionType}: change_location_stat supports noise or "
+                "dangerLevel and requires amount"
             )
         location_id = resolve_location_id(state, effect.location or action.target)
         location = self._get_location(state, location_id) if location_id else None
         if location is None:
             raise ValueError(
-                f"{action.actionType}: noise target location {action.target!r} is missing"
+                f"{action.actionType}: target location {action.target!r} is missing"
             )
         from tactical_options import load_tactical_options
 
-        maximum = load_tactical_options().max_location_noise
-        noise = int(location.get("noise", 0)) + int(effect.amount)
-        location["noise"] = max(0, min(maximum, noise))
+        options = load_tactical_options()
+        maximum = (
+            options.max_location_noise
+            if effect.stat == "noise"
+            else options.max_location_danger
+        )
+        value = int(location.get(effect.stat, 0)) + int(effect.amount)
+        location[effect.stat] = max(0, min(maximum, value))
 
     def _effect_discover_information(
         self, state: dict[str, Any], action: StructuredAction, result: dict[str, Any],
