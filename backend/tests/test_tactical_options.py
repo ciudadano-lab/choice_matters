@@ -5,6 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from information_layer import InformationLayer
+from probability_engine import run_chain
 from simulation_engine import SimulationEngine, StructuredAction
 from encounter_resolution import (
     apply_pending_encounter,
@@ -88,6 +89,8 @@ def _expected_tactical_value(option, outcome, world):
                 value += chance * amount * 0.01
             elif effect.type == "change_stat" and effect.stat == "hunger":
                 value += chance * min(max(hunger, 0), max(-amount, 0)) * 0.002
+            elif effect.type == "change_stat" and effect.stat == "stress":
+                value -= chance * max(amount, 0) * 0.001
             elif effect.type == "change_resource" and effect.resource == "food":
                 value += chance * amount * 0.015
             elif effect.type == "discover_information":
@@ -165,6 +168,7 @@ def test_tactical_effect_vocabulary_rejects_unknown_effect_types():
 
 def test_tactical_modifier_is_logged_and_shifts_odds_safely():
     world = _world()
+    world["locations"][0]["noise"] = 0
     baseline, reason = resolve_pending_encounter(_pending(), world)
     hidden, hidden_reason = resolve_pending_encounter(
         _pending(),
@@ -280,6 +284,64 @@ def test_barricade_costs_resources_and_adds_temporary_fortification():
     assert location["flagExpiries"]["fortified"] == 6
     assert location["noise"] == 3
     assert updated["players"][0]["stamina"] <= 97
+
+
+def test_flee_stress_cost_applies_for_every_outcome_and_affects_later_chance():
+    flee = next(
+        option for option in load_tactical_options().options
+        if option.id == "flee"
+    )
+    stress_cost = next(
+        follow_up
+        for follow_up in flee.follow_up_effects
+        if any(effect.stat == "stress" for effect in follow_up.effects)
+    )
+    assert set(stress_cost.on_outcome) == {
+        "evaded",
+        "close_call",
+        "hurt",
+        "serious",
+    }
+
+    world = _world()
+    world["players"][0]["stress"] = 30
+    action = StructuredAction(
+        actionId="flee-stress-test",
+        actionType="search",
+        actor="player_1",
+        target="school",
+        parameters={},
+    )
+    before_chance = next(
+        step.chance
+        for step in run_chain(world, action, seed=7).steps
+        if step.kind == "encounter"
+    )
+    outcome, reason = resolve_pending_encounter(
+        _pending(),
+        world,
+        chosen_option="flee",
+    )
+    assert reason is None and outcome is not None
+    assert any(
+        effect["type"] == "change_stat"
+        and effect["stat"] == "stress"
+        and effect["amount"] == 20
+        for effect in outcome.tactic_effects
+    )
+    updated, apply_reason = apply_pending_encounter(
+        world,
+        "player_1",
+        outcome,
+    )
+    assert apply_reason is None
+    assert updated["players"][0]["stress"] == 50
+    after_chance = next(
+        step.chance
+        for step in run_chain(updated, action, seed=7).steps
+        if step.kind == "encounter"
+    )
+    assert after_chance > before_chance
 
 
 def test_hide_reduces_noise_and_investigate_records_player_scoped_information():

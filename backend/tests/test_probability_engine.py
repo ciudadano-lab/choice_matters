@@ -1,7 +1,10 @@
 import copy
+import shutil
+from pathlib import Path
 
 import pytest
 
+from factor_library import load_library
 from probability_config import CHANCE_MAX, CHANCE_MIN
 from probability_engine import run_chain
 from simulation_engine import SimulationEngine, StructuredAction
@@ -37,6 +40,21 @@ def build_state(
         }],
         "resources": {},
     }
+
+
+@pytest.fixture(scope="module")
+def library_without_multiplayer_factor(tmp_path_factory):
+    source = Path(__file__).resolve().parents[1] / "content"
+    fixture_dir = tmp_path_factory.mktemp("probability-without-multiplayer")
+    shutil.copy2(source / "chains.json", fixture_dir / "chains.json")
+    if (source / "actions").is_dir():
+        shutil.copytree(source / "actions", fixture_dir / "actions")
+    factor_dir = fixture_dir / "factors"
+    factor_dir.mkdir()
+    for path in (source / "factors").glob("*.json"):
+        if path.name != "multiplayer.json":
+            shutil.copy2(path, factor_dir / path.name)
+    return load_library(fixture_dir)
 
 
 def build_action(action_type="search", *, action_id="search-1", parameters=None):
@@ -128,20 +146,22 @@ def test_night_and_bad_weather_increase_gate_chance():
     assert stormy.chance > clear.chance
 
 
-def test_gate_and_encounter_modifiers_use_zombies_loud_actions_status_and_stress():
+def test_gate_and_encounter_modifiers_use_zombies_loud_actions_status_and_stress(
+    library_without_multiplayer_factor,
+):
     search = build_action()
     build = build_action("build")
     base_gate = steps_by_name(run_chain(
-        build_state(danger=0), search, 1
+        build_state(danger=0), search, 1, library=library_without_multiplayer_factor
     ))["noticed"].chance
     zombie_gate = steps_by_name(run_chain(
-        build_state(danger=0, zombies=10), search, 1
+        build_state(danger=0, zombies=10), search, 1, library=library_without_multiplayer_factor
     ))["noticed"].chance
     loud_gate = steps_by_name(run_chain(
-        build_state(danger=0), build, 1
+        build_state(danger=0), build, 1, library=library_without_multiplayer_factor
     ))["noise"].chance
     base_encounter = steps_by_name(run_chain(
-        build_state(danger=0), search, 1
+        build_state(danger=0), search, 1, library=library_without_multiplayer_factor
     ))["encounter"].chance
     status_encounter = steps_by_name(run_chain(
         build_state(
@@ -150,9 +170,13 @@ def test_gate_and_encounter_modifiers_use_zombies_loud_actions_status_and_stress
         ),
         search,
         1,
+        library=library_without_multiplayer_factor,
     ))["encounter"].chance
     stress_encounter = steps_by_name(run_chain(
-        build_state(danger=0, stress=50), search, 1
+        build_state(danger=0, stress=50),
+        search,
+        1,
+        library=library_without_multiplayer_factor,
     ))["encounter"].chance
 
     assert zombie_gate - base_gate == pytest.approx(0.04)
@@ -161,22 +185,39 @@ def test_gate_and_encounter_modifiers_use_zombies_loud_actions_status_and_stress
     assert stress_encounter - base_encounter == pytest.approx(0.05)
 
 
-def test_stealth_reduces_gate_and_companions_reduce_encounter_chance():
+def test_stealth_reduces_gate_and_companions_reduce_encounter_chance(
+    library_without_multiplayer_factor,
+):
     action = build_action()
-    regular = steps_by_name(run_chain(build_state(danger=1), action, 1))
+    regular = steps_by_name(run_chain(
+        build_state(danger=1),
+        action,
+        1,
+        library=library_without_multiplayer_factor,
+    ))
     stealth = steps_by_name(run_chain(
         build_state(danger=1),
         build_action(parameters={"policy": {"focus": "Stay quiet and stealthy"}}),
         1,
+        library=library_without_multiplayer_factor,
     ))
-    no_companions = steps_by_name(run_chain(build_state(danger=1), action, 1))
+    no_companions = steps_by_name(run_chain(
+        build_state(danger=1),
+        action,
+        1,
+        library=library_without_multiplayer_factor,
+    ))
     one_companion = steps_by_name(run_chain(
-        build_state(danger=1, companions=[{"name": "A"}]), action, 1
+        build_state(danger=1, companions=[{"name": "A"}]),
+        action,
+        1,
+        library=library_without_multiplayer_factor,
     ))
     three_companions = steps_by_name(run_chain(
         build_state(danger=1, companions=[{"name": "A"}, {"name": "B"}, {"name": "C"}]),
         action,
         1,
+        library=library_without_multiplayer_factor,
     ))
     extra_companions = steps_by_name(run_chain(
         build_state(
@@ -185,11 +226,17 @@ def test_stealth_reduces_gate_and_companions_reduce_encounter_chance():
         ),
         action,
         1,
+        library=library_without_multiplayer_factor,
     ))
 
     assert regular["noticed"].chance - stealth["noticed"].chance == pytest.approx(0.10)
     assert no_companions["encounter"].chance - one_companion["encounter"].chance == pytest.approx(0.05)
-    assert no_companions["encounter"].chance - three_companions["encounter"].chance == pytest.approx(0.05)
+    assert no_companions["encounter"].chance - three_companions["encounter"].chance == pytest.approx(
+        min(
+            0.15,
+            no_companions["encounter"].chance - CHANCE_MIN,
+        )
+    )
     assert extra_companions["encounter"].chance == three_companions["encounter"].chance
 
 
@@ -280,22 +327,31 @@ def test_rejected_action_has_no_roll_log_or_interrupt():
     assert result.interruptStep is None
 
 
-def test_plan_quality_changes_chance_and_zero_adds_no_plan_modifier():
+def test_plan_quality_changes_chance_and_zero_adds_no_plan_modifier(
+    library_without_multiplayer_factor,
+):
     state = build_state(danger=5)
     action = build_action()
-    neutral = steps_by_name(run_chain(state, action, 3))
-    good = steps_by_name(run_chain(state, action, 3, plan_quality=1.0))
-    bad = steps_by_name(run_chain(state, action, 3, plan_quality=-1.0))
+    neutral = steps_by_name(run_chain(
+        state, action, 3, library=library_without_multiplayer_factor
+    ))
+    good = steps_by_name(run_chain(
+        state, action, 3, plan_quality=1.0, library=library_without_multiplayer_factor
+    ))
+    bad = steps_by_name(run_chain(
+        state, action, 3, plan_quality=-1.0, library=library_without_multiplayer_factor
+    ))
 
     assert neutral["noticed"].chance - good["noticed"].chance == pytest.approx(0.27)
     assert bad["noticed"].chance - neutral["noticed"].chance == pytest.approx(0.30)
-    assert neutral["encounter"].chance - good["encounter"].chance == pytest.approx(0.17)
+    assert neutral["encounter"].chance - good["encounter"].chance == pytest.approx(0.22)
     assert bad["encounter"].chance - neutral["encounter"].chance == pytest.approx(0.30)
     assert all(
         modifier["source"] != "plan"
         for step in neutral.values()
         for modifier in step.modifiers
     )
+    assert all("scales" not in step.to_dict() for step in neutral.values())
 
 
 def test_apply_passes_action_plan_quality_to_probability_chain():

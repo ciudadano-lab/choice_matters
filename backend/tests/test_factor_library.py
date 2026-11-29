@@ -7,6 +7,7 @@ import pytest
 
 from factor_library import _get_action_location, get_library, load_library
 from plan_features import PlanFeatures
+from probability_config import CHANCE_MAX, CHANCE_MIN
 from probability_engine import run_chain
 from simulation_engine import SimulationEngine, StructuredAction
 
@@ -33,7 +34,10 @@ EXPECTED_FACTOR_IDS = {
     "countermeasures",
     "approach_fits",
     "approach_mismatch",
-    "multiplayer_interrupt_pacing",
+    "multiplayer_pacing_scale_one",
+    "multiplayer_pacing_scale_two",
+    "multiplayer_pacing_scale_three",
+    "multiplayer_pacing_scale_four_or_more",
 }
 EXPECTED_LOG_SOURCES = {
     "location_danger",
@@ -55,7 +59,7 @@ EXPECTED_LOG_SOURCES = {
     "countermeasures",
     "approach_fits",
     "approach_mismatch",
-    "multiplayer_interrupt_pacing",
+    "multiplayer_pacing_scale",
 }
 
 
@@ -164,11 +168,11 @@ def _record(result, name):
     return next(step for step in result.steps if step.name == name)
 
 
-def test_shipped_content_has_twenty_one_factor_records_and_five_templates():
+def test_shipped_content_has_twenty_four_factor_records_and_five_templates():
     library = get_library()
 
     assert {factor.id for factor in library.factors} == EXPECTED_FACTOR_IDS
-    assert len(library.factors) == 21
+    assert len(library.factors) == 24
     assert {factor.log_source or factor.id for factor in library.factors} == EXPECTED_LOG_SOURCES
     assert len(EXPECTED_LOG_SOURCES) == 20
     assert len(library.templates) == 5
@@ -184,16 +188,34 @@ def test_shipped_content_has_twenty_one_factor_records_and_five_templates():
     }
 
 
-def test_multiplayer_pacing_counter_scales_with_living_players():
+def test_multiplayer_pacing_scale_uses_living_player_count(tmp_path):
     state = _state()
     action = _action()
     library = get_library()
+    content_without_scale = _copy_content(tmp_path)
+    (content_without_scale / "factors" / "multiplayer.json").unlink()
+    unscaled_library = load_library(content_without_scale)
     single = _record(run_chain(state, action, 1, library=library), "encounter")
-    single_pacing_counter = next(
-        item for item in single.counters
-        if item["source"] == "multiplayer_interrupt_pacing"
+    unscaled_single = _record(
+        run_chain(state, action, 1, library=unscaled_library),
+        "encounter",
     )
-    assert single_pacing_counter["delta"] == pytest.approx(0.05)
+    single_pacing_scale = next(
+        item for item in single.scales
+        if item["source"] == "multiplayer_pacing_scale"
+    )
+    assert single_pacing_scale["value"] == pytest.approx(0.8)
+    assert single.to_dict()["scales"] == [{
+        "source": "multiplayer_pacing_scale",
+        "value": 0.8,
+    }]
+    assert all(
+        item["source"] != "multiplayer_pacing_scale"
+        for item in single.counters
+    )
+    assert single.chance == pytest.approx(
+        max(CHANCE_MIN, min(CHANCE_MAX, unscaled_single.chance * 0.8))
+    )
 
     multi_state = copy.deepcopy(state)
     template = copy.deepcopy(multi_state["players"][0])
@@ -206,23 +228,30 @@ def test_multiplayer_pacing_counter_scales_with_living_players():
         run_chain(multi_state, action, 1, library=library),
         "encounter",
     )
-
-    pacing_counter = next(
-        item for item in multi.counters
-        if item["source"] == "multiplayer_interrupt_pacing"
+    unscaled_multi = _record(
+        run_chain(multi_state, action, 1, library=unscaled_library),
+        "encounter",
     )
-    assert pacing_counter["delta"] == pytest.approx(0.2)
+
+    pacing_scale = next(
+        item for item in multi.scales
+        if item["source"] == "multiplayer_pacing_scale"
+    )
+    assert pacing_scale["value"] == pytest.approx(0.2)
     assert multi.chance < single.chance
+    assert multi.chance == pytest.approx(
+        max(CHANCE_MIN, min(CHANCE_MAX, unscaled_multi.chance * 0.2))
+    )
     multi_state["players"][-1]["alive"] = False
     three_living = _record(
         run_chain(multi_state, action, 1, library=library),
         "encounter",
     )
-    three_living_counter = next(
-        item for item in three_living.counters
-        if item["source"] == "multiplayer_interrupt_pacing"
+    three_living_scale = next(
+        item for item in three_living.scales
+        if item["source"] == "multiplayer_pacing_scale"
     )
-    assert three_living_counter["delta"] == pytest.approx(0.15)
+    assert three_living_scale["value"] == pytest.approx(0.39)
 
 
 def test_fortification_counters_gate_and_encounter_until_its_expiry():

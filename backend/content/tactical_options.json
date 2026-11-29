@@ -86,14 +86,14 @@
       "modifiers": [
         {
           "id": "stay_hidden",
-          "delta": -0.045,
+          "delta": 0.01,
           "explanation": "Staying out of sight makes a safer outcome more likely.",
           "preview_reason": "keeping out of sight"
         },
         {
           "id": "hide_location_noise",
           "input": "location.noise",
-          "per_unit": 0.025,
+          "per_unit": 0.03,
           "max_units": 5,
           "explanation": "It is harder to stay concealed in a noisy location.",
           "preview_reason": "the area is noisy"
@@ -247,7 +247,7 @@
         {
           "id": "barricade_companions",
           "input": "player.companion_count",
-          "per_unit": -0.02,
+          "per_unit": -0.015,
           "max_units": 3,
           "explanation": "Companions make it easier to build and use cover.",
           "preview_reason": "companions can help build cover"
@@ -255,7 +255,7 @@
         {
           "id": "barricade_danger",
           "input": "location.dangerLevel",
-          "per_unit": -0.005,
+          "per_unit": -0.003,
           "max_units": 5,
           "explanation": "Cover is most useful where danger is high.",
           "preview_reason": "the area is dangerous"
@@ -301,23 +301,44 @@
           "preview_reason": "a quick escape is risky"
         },
         {
-          "id": "escape_location_danger",
+          "id": "escape_extreme_danger",
           "input": "location.dangerLevel",
-          "per_unit": -0.025,
-          "max_units": 5,
-          "explanation": "Escaping is more valuable when danger is high.",
-          "preview_reason": "the area is dangerous"
+          "condition": "gte",
+          "threshold": 4,
+          "delta": -0.05,
+          "explanation": "A rapid escape is worthwhile only in extreme danger.",
+          "preview_reason": "the area is extremely dangerous"
         },
         {
           "id": "escape_location_noise",
           "input": "location.noise",
-          "per_unit": 0.01,
+          "per_unit": 0.005,
           "max_units": 5,
           "explanation": "Noise makes a hurried escape more hazardous.",
           "preview_reason": "the area is noisy"
+        },
+        {
+          "id": "escape_in_loud_area",
+          "input": "location.noise",
+          "condition": "gte",
+          "threshold": 3,
+          "delta": -0.09,
+          "explanation": "Heavy background noise can mask a quick escape.",
+          "preview_reason": "background noise can cover your movement"
         }
       ],
       "follow_up_effects": [
+        {
+          "on_outcome": ["evaded", "close_call", "hurt", "serious"],
+          "effects": [
+            {
+              "type": "change_stat",
+              "target": "actor",
+              "stat": "stress",
+              "amount": 20
+            }
+          ]
+        },
         {
           "on_outcome": ["hurt", "serious"],
           "effects": [

@@ -31,6 +31,7 @@ from encounter_resolution import (
     resolve_pending_encounter,
     tactical_option_unavailability_reason,
 )
+from tactical_options import load_tactical_options
 from settlement_tick import SettlementTick
 from world_content import load_world_content
 
@@ -1052,6 +1053,10 @@ class WorldTick:
             return get_default_tactical_option_id()
         if self.tactical_option_policy == "best_response":
             scored_options = []
+            tactical_options = {
+                option.id: option
+                for option in load_tactical_options().options
+            }
             for option in available:
                 outcome, _reason = resolve_pending_encounter(
                     item.to_dict(),
@@ -1066,6 +1071,23 @@ class WorldTick:
                     + 2.0 * probabilities.get("hurt", 0.0)
                     + 3.0 * probabilities.get("serious", 0.0)
                 )
+                option_definition = tactical_options.get(option["id"])
+                if option_definition is not None:
+                    expected_stress_cost = sum(
+                        sum(
+                            probabilities.get(outcome_name, 0.0)
+                            for outcome_name in follow_up.on_outcome
+                        )
+                        * max(0.0, float(effect.amount or 0.0))
+                        for follow_up in option_definition.follow_up_effects
+                        for effect in follow_up.effects
+                        if (
+                            effect.type == "change_stat"
+                            and effect.target == "actor"
+                            and effect.stat == "stress"
+                        )
+                    )
+                    expected_severity += expected_stress_cost * 0.001
                 costs = option["costs"]
                 scored_options.append((
                     expected_severity,

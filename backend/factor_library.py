@@ -139,7 +139,7 @@ class Factor(StrictModel):
     label: str = Field(min_length=1)
     category: str
     kind: Literal["situation", "plan"]
-    role: Literal["modifier", "counter"]
+    role: Literal["modifier", "counter", "scale"]
     applies_to: AppliesTo
     calc: Calc
     cap: float | None = None
@@ -162,6 +162,11 @@ class Factor(StrictModel):
             _require_finite("cap", self.cap)
             if self.cap < 0.0:
                 raise ValueError("cap must be non-negative")
+        if self.role == "scale":
+            if self.kind != "situation" or not isinstance(self.calc, ThresholdCalc):
+                raise ValueError("scale factors must be situation threshold factors")
+            if not 0.0 < self.calc.delta <= 1.0:
+                raise ValueError("scale factor values must be greater than zero and at most one")
         return self
 
 

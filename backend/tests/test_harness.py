@@ -4,6 +4,7 @@ import random
 from pathlib import Path
 
 from factor_library import get_library
+from probability_config import CHANCE_MIN
 from probability_engine import run_chain
 from simulation_engine import StructuredAction
 from world_state import generate_initial_world_state
@@ -12,6 +13,7 @@ from tools.harness import (
     _aggregate_stance_distributions,
     _check_determinism,
     _cap_impact_for_record,
+    _encounter_chance_floor_counts,
     _known_location_ids,
     _owned_item_ids,
     _policy_for,
@@ -59,6 +61,20 @@ def test_tiny_play_completes_for_every_bot_and_player_count():
     assert all(sum(group["death_causes"].values()) == group["deaths"] for group in report["groups"])
     assert all(
         set(group["pause_rate_by_slot"]) == {"dawn", "day", "dusk", "night"}
+        for group in report["groups"]
+    )
+    assert all(
+        group["encounter_chance_floor_counts"]["at_minimum"]
+        <= group["encounter_chance_floor_counts"]["evaluations"]
+        for group in report["groups"]
+    )
+    assert all(
+        "per_player_interrupt_rate" in group["target_days_1_20"]
+        for group in report["groups"]
+    )
+    assert all(
+        set(group["options_under_3_percent"])
+        <= set(group["option_usage_shares"])
         for group in report["groups"]
     )
 
@@ -175,6 +191,21 @@ def test_cap_impact_report_distinguishes_capped_and_effective_tactics():
     })
     assert cap_hit is True
     assert effective is False
+
+
+def test_encounter_chance_floor_counts_only_evaluated_encounter_steps():
+    counts = _encounter_chance_floor_counts([
+        {
+            "rollLog": [
+                {"kind": "encounter", "status": "rolled", "chance": CHANCE_MIN},
+                {"kind": "encounter", "status": "rolled", "chance": CHANCE_MIN + 0.09},
+                {"kind": "encounter", "status": "skipped", "chance": CHANCE_MIN},
+                {"kind": "gate", "status": "rolled", "chance": CHANCE_MIN},
+            ],
+        },
+    ])
+
+    assert counts == {"evaluations": 2, "at_minimum": 1}
 
 
 def test_lockstep_mode_matches_straight_through_for_same_seed_and_bot_choices():

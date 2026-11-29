@@ -346,6 +346,25 @@ def _finite_player_stats(
                 )
 
 
+def _encounter_chance_floor_counts(records: list[dict[str, Any]]) -> dict[str, int]:
+    evaluations = 0
+    at_minimum = 0
+    for record in records:
+        roll_log = record.get("rollLog", [])
+        if not isinstance(roll_log, list):
+            continue
+        for step in roll_log:
+            if (
+                not isinstance(step, dict)
+                or step.get("kind") != "encounter"
+                or step.get("status") != "rolled"
+            ):
+                continue
+            evaluations += 1
+            at_minimum += int(step.get("chance") == CHANCE_MIN)
+    return {"evaluations": evaluations, "at_minimum": at_minimum}
+
+
 def _advance_lockstep_day(
     world: WorldState,
     tick: WorldTick,
@@ -432,6 +451,10 @@ def _run_game(payload: dict[str, Any]) -> dict[str, Any]:
         "cap_hits": 0,
         "tactics_effective": 0,
     }
+    encounter_chance_floor_counts = {
+        "evaluations": 0,
+        "at_minimum": 0,
+    }
 
     for day_index in range(days):
         simulated_day = day_index + 1
@@ -462,6 +485,9 @@ def _run_game(payload: dict[str, Any]) -> dict[str, Any]:
             world = tick.advance_policy_day(world, WorldEventQueue())
         _remove_road_network(world, lite)
         records = tick.last_policy_day_outcomes
+        day_floor_counts = _encounter_chance_floor_counts(records)
+        for key in encounter_chance_floor_counts:
+            encounter_chance_floor_counts[key] += day_floor_counts[key]
         if world.currentDay != day_start + 1 or world.currentTime != "06:00":
             raise AssertionError(
                 f"Policy day ended at {world.currentDay} {world.currentTime}; "
@@ -666,6 +692,7 @@ def _run_game(payload: dict[str, Any]) -> dict[str, Any]:
         "option_usage_counts": option_usage_counts,
         "option_outcome_counts": option_outcome_counts,
         "cap_impact_counts": cap_impact_counts,
+        "encounter_chance_floor_counts": encounter_chance_floor_counts,
     }
 
 
@@ -894,6 +921,13 @@ def _aggregate(
                 )
                 for metric in ("encounters", "cap_hits", "tactics_effective")
             }
+            encounter_chance_floor_counts = {
+                metric: sum(
+                    game.get("encounter_chance_floor_counts", {}).get(metric, 0)
+                    for game in group_games
+                )
+                for metric in ("evaluations", "at_minimum")
+            }
             groups.append({
                 "bot": bot,
                 "players": player_count,
@@ -905,10 +939,16 @@ def _aggregate(
                 "option_usage_shares": option_usage_shares,
                 "option_outcome_counts": option_outcome_counts,
                 "cap_impact_counts": cap_impact_counts,
+                "encounter_chance_floor_counts": encounter_chance_floor_counts,
                 "options_over_60_percent": [
                     option_id
                     for option_id, share in option_usage_shares.items()
                     if share > 0.60
+                ],
+                "options_under_3_percent": [
+                    option_id
+                    for option_id, share in option_usage_shares.items()
+                    if share < 0.03
                 ],
                 "pause_rate_by_slot": slot_pause_rates,
                 "injuries_per_encounter": (
@@ -942,6 +982,11 @@ def _aggregate(
                         sum(bool(day["pause"]) for day in target_days)
                         / (len(group_games) * measured_target_days)
                         if group_games and measured_target_days else 0.0
+                    ),
+                    "per_player_interrupt_rate": (
+                        sum(day["interrupts"] for day in target_days)
+                        / (len(group_games) * measured_target_days * player_count)
+                        if group_games and measured_target_days and player_count else 0.0
                     ),
                     "zero_pause_games_percent": (
                         100.0 * zero_pause_target_games / len(group_games)
@@ -1894,6 +1939,7 @@ def _print_play_report(report: dict[str, Any], elapsed: float, game_count: int) 
             f"{target['zero_pause_games_percent']:.1f}% of games had no pauses"
         )
     _print_impact_checks(report)
+    _print_stage_d2_metrics(report)
     print("\nWorld pause rate by slot:")
     print("bot              K dawn    day   dusk  night")
     for group in report["groups"]:
@@ -1909,6 +1955,78 @@ def _print_play_report(report: dict[str, Any], elapsed: float, game_count: int) 
     _print_economy_health(report)
     _print_tactical_option_usage(report)
     print(f"\n{game_count} games in {elapsed:.3f}s: {game_count / elapsed if elapsed else 0.0:.2f} games/second")
+
+
+def _print_stage_d2_metrics(report: dict[str, Any]) -> None:
+    groups = {
+        (group["bot"], group["players"]): group
+        for group in report["groups"]
+    }
+    relevant = [
+        group for group in report["groups"]
+        if group["bot"] in {"careful", "careful_planned", "careful_sloppy"}
+    ]
+    if not relevant:
+        return
+    print("\nStage D2: encounter chance floor and pause rates (days 1-20):")
+    print(
+        "bot              K  floor_count/evaluations  floor_share  "
+        "world_pause  player_interrupt"
+    )
+    for group in relevant:
+        bot = group["bot"]
+        player_count = group["players"]
+        floor_counts = group.get("encounter_chance_floor_counts", {})
+        evaluations = floor_counts.get("evaluations", 0)
+        at_minimum = floor_counts.get("at_minimum", 0)
+        target = group.get("target_days_1_20", {})
+        current_rate = target.get("world_pause_rate")
+        print(
+            f"{bot:<16} {player_count}  "
+            f"{at_minimum}/{evaluations}  "
+            f"{at_minimum / evaluations:.1%}       "
+            f"{current_rate:.3f}        "
+            f"{target.get('per_player_interrupt_rate', 0.0):.3f}"
+            if evaluations
+            else (
+                f"{bot:<16} {player_count}  0/0  n/a          "
+                f"{current_rate:.3f}        "
+                f"{target.get('per_player_interrupt_rate', 0.0):.3f}"
+            )
+        )
+    print("\nPause-rate ratios (days 1-20):")
+    print("K  planned/careful  sloppy/careful")
+    for player_count in sorted({group["players"] for group in relevant}):
+        baseline = groups.get(("careful", player_count), {})
+        baseline_rate = baseline.get("target_days_1_20", {}).get("world_pause_rate")
+        planned_rate = groups.get(
+            ("careful_planned", player_count),
+            {},
+        ).get("target_days_1_20", {}).get("world_pause_rate")
+        sloppy_rate = groups.get(
+            ("careful_sloppy", player_count),
+            {},
+        ).get("target_days_1_20", {}).get("world_pause_rate")
+        planned_ratio = (
+            planned_rate / baseline_rate
+            if isinstance(planned_rate, (int, float))
+            and isinstance(baseline_rate, (int, float))
+            and baseline_rate > 0
+            else None
+        )
+        sloppy_ratio = (
+            sloppy_rate / baseline_rate
+            if isinstance(sloppy_rate, (int, float))
+            and isinstance(baseline_rate, (int, float))
+            and baseline_rate > 0
+            else None
+        )
+        print(
+            f"{player_count}  "
+            f"{planned_ratio:.2f}x            {sloppy_ratio:.2f}x"
+            if planned_ratio is not None and sloppy_ratio is not None
+            else f"{player_count}  n/a"
+        )
 
 
 def _print_tactical_option_usage(report: dict[str, Any]) -> None:
@@ -1934,6 +2052,7 @@ def _print_tactical_option_usage(report: dict[str, Any]) -> None:
         for group in best_response_groups:
             shares = group.get("option_usage_shares", {})
             dominant = group.get("options_over_60_percent", [])
+            infrequent = group.get("options_under_3_percent", [])
             status = "WARN" if dominant else "PASS"
             print(
                 f"{status} K={group['players']}: "
@@ -1942,6 +2061,7 @@ def _print_tactical_option_usage(report: dict[str, Any]) -> None:
                     for option_id in option_ids
                 )
                 + (f"; over-60%={','.join(dominant)}" if dominant else "")
+                + (f"; below-3%={','.join(infrequent)}" if infrequent else "")
             )
     planned_groups = [
         group for group in report["groups"]

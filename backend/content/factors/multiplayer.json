@@ -1,28 +1,90 @@
 [
   {
-    "id": "multiplayer_interrupt_pacing",
-    "log_source": "multiplayer_interrupt_pacing",
+    "id": "multiplayer_pacing_scale_one",
+    "log_source": "multiplayer_pacing_scale",
     "order": 200,
-    "label": "Living players",
+    "label": "Single-player pacing scale",
     "category": "multiplayer",
     "kind": "situation",
-    "role": "counter",
+    "role": "scale",
     "applies_to": {
       "step_kinds": ["encounter"]
     },
     "calc": {
-      "type": "linear",
+      "type": "threshold",
       "input": "world.living_player_count",
-      "per_unit": 0.05,
-      "unit_size": 1,
-      "floor": true,
-      "clamp_min": 0,
-      "max_units": 4
+      "op": "eq",
+      "value": 1,
+      "delta": 0.8
     },
-    "cap": 0.2,
-    "explanation": "The number of living players reduces each encounter chance to keep world-level interruptions paced.",
+    "explanation": "Scales encounter chance to preserve the calibrated single-player pace.",
     "status": "live",
-    "source": "human",
-    "notes": "Counter applies only to encounter steps and ignores dead players."
+    "source": "human"
+  },
+  {
+    "id": "multiplayer_pacing_scale_two",
+    "log_source": "multiplayer_pacing_scale",
+    "order": 201,
+    "label": "Two-player pacing scale",
+    "category": "multiplayer",
+    "kind": "situation",
+    "role": "scale",
+    "applies_to": {
+      "step_kinds": ["encounter"]
+    },
+    "calc": {
+      "type": "threshold",
+      "input": "world.living_player_count",
+      "op": "eq",
+      "value": 2,
+      "delta": 0.59
+    },
+    "explanation": "Scales encounter chance according to the number of living players.",
+    "status": "live",
+    "source": "human"
+  },
+  {
+    "id": "multiplayer_pacing_scale_three",
+    "log_source": "multiplayer_pacing_scale",
+    "order": 202,
+    "label": "Three-player pacing scale",
+    "category": "multiplayer",
+    "kind": "situation",
+    "role": "scale",
+    "applies_to": {
+      "step_kinds": ["encounter"]
+    },
+    "calc": {
+      "type": "threshold",
+      "input": "world.living_player_count",
+      "op": "eq",
+      "value": 3,
+      "delta": 0.39
+    },
+    "explanation": "Scales encounter chance according to the number of living players.",
+    "status": "live",
+    "source": "human"
+  },
+  {
+    "id": "multiplayer_pacing_scale_four_or_more",
+    "log_source": "multiplayer_pacing_scale",
+    "order": 203,
+    "label": "Four-or-more-player pacing scale",
+    "category": "multiplayer",
+    "kind": "situation",
+    "role": "scale",
+    "applies_to": {
+      "step_kinds": ["encounter"]
+    },
+    "calc": {
+      "type": "threshold",
+      "input": "world.living_player_count",
+      "op": "gte",
+      "value": 4,
+      "delta": 0.2
+    },
+    "explanation": "Scales encounter chance according to the number of living players.",
+    "status": "live",
+    "source": "human"
   }
 ]

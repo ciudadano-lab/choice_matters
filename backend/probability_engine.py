@@ -35,9 +35,10 @@ class ProbabilityStep:
     roll: float | None
     triggered: bool
     status: str
+    scales: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        result = {
             "name": self.name,
             "kind": self.kind,
             "interrupt": self.interrupt,
@@ -55,6 +56,12 @@ class ProbabilityStep:
             "triggered": self.triggered,
             "status": self.status,
         }
+        if self.scales:
+            result["scales"] = [
+                {**item, "value": round(item["value"], 4)}
+                for item in self.scales
+            ]
+        return result
 
 
 @dataclass
@@ -123,6 +130,7 @@ def run_chain(
     for step_index, spec in enumerate(template.steps):
         modifiers = []
         counters = []
+        scales = []
         plan_modifiers: list[dict[str, Any]] = []
         plan_counters: list[dict[str, Any]] = []
         for factor, delta in active_library.evaluate_factors(
@@ -139,10 +147,15 @@ def run_chain(
                 modifiers.append(entry)
                 if factor.kind == "plan":
                     plan_modifiers.append(entry)
-            else:
+            elif factor.role == "counter":
                 counters.append(entry)
                 if factor.kind == "plan":
                     plan_counters.append(entry)
+            else:
+                scales.append({
+                    "source": factor.log_source or factor.id,
+                    "value": delta,
+                })
             if (
                 factor.kind == "plan"
                 and factor.id not in seen_plan_factor_ids
@@ -183,11 +196,18 @@ def run_chain(
                 "delta": -legacy_quality * LEGACY_PLAN_MODIFIER_CAP,
             })
 
-        chance = _clamp_chance(
+        chance_before_scale = (
             spec.base
             + sum(item["delta"] for item in modifiers)
             - sum(item["delta"] for item in counters)
         )
+        if scales:
+            chance = _clamp_chance(
+                chance_before_scale
+                * math.prod(item["value"] for item in scales)
+            )
+        else:
+            chance = _clamp_chance(chance_before_scale)
         skipped = (
             spec.requires is not None
             and not triggered_by_name.get(spec.requires, False)
@@ -212,6 +232,7 @@ def run_chain(
             roll=roll,
             triggered=triggered,
             status="skipped" if skipped else "rolled",
+            scales=scales,
         )
         steps.append(step)
         triggered_by_name[spec.name] = triggered
