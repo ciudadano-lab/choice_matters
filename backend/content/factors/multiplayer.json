@@ -8,7 +8,8 @@
     "kind": "situation",
     "role": "scale",
     "applies_to": {
-      "step_kinds": ["encounter"]
+      "step_kinds": ["encounter"],
+      "chains": ["noticed_chain", "noise_chain", "travel_chain", "ambient_night_chain"]
     },
     "calc": {
       "type": "threshold",
@@ -30,7 +31,8 @@
     "kind": "situation",
     "role": "scale",
     "applies_to": {
-      "step_kinds": ["encounter"]
+      "step_kinds": ["encounter"],
+      "chains": ["noticed_chain", "noise_chain", "travel_chain", "ambient_night_chain"]
     },
     "calc": {
       "type": "threshold",
@@ -52,7 +54,8 @@
     "kind": "situation",
     "role": "scale",
     "applies_to": {
-      "step_kinds": ["encounter"]
+      "step_kinds": ["encounter"],
+      "chains": ["noticed_chain", "noise_chain", "travel_chain", "ambient_night_chain"]
     },
     "calc": {
       "type": "threshold",
@@ -74,7 +77,8 @@
     "kind": "situation",
     "role": "scale",
     "applies_to": {
-      "step_kinds": ["encounter"]
+      "step_kinds": ["encounter"],
+      "chains": ["noticed_chain", "noise_chain", "travel_chain", "ambient_night_chain"]
     },
     "calc": {
       "type": "threshold",

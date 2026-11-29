@@ -128,6 +128,39 @@
   }
   button:hover{ background:linear-gradient(135deg, #c74040, #6b2418); transform: translateY(-1px); box-shadow:0 14px 26px rgba(0,0,0,0.45); }
   button:disabled{ background:rgba(80,50,45,0.75); cursor:not-allowed; box-shadow:none; }
+  .world-pause-banner, .decision-panel{
+    margin:12px 0 18px;
+    border:1px solid rgba(255,180,100,0.28);
+    border-radius:14px;
+    background:rgba(62,34,20,0.94);
+    color:#f6e8d2;
+    padding:14px 16px;
+  }
+  .world-pause-banner strong, .decision-panel strong{
+    color:#ffd9a8;
+  }
+  .decision-options{
+    display:grid;
+    grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));
+    gap:10px;
+    margin-top:12px;
+  }
+  .decision-option{
+    text-align:left;
+    border-radius:12px;
+    padding:12px;
+  }
+  .decision-option.locked{
+    background:rgba(80,50,45,0.75);
+  }
+  .decision-option small{
+    display:block;
+    margin-top:6px;
+    line-height:1.35;
+  }
+  .decision-preview-help{ color:#d9efbd; }
+  .decision-preview-neutral{ color:#f0dfbd; }
+  .decision-preview-hurts{ color:#ffb7a7; }
   .muted{ color:var(--ink-soft); font-size:0.9rem; }
   .slot-list{ display:flex; flex-direction:column; gap:12px; margin-top:18px; }
   .slot-row{
@@ -289,6 +322,8 @@
   <div class="stat-bar" id="statBar"></div>
   <div class="condition-grid" id="conditionGrid"></div>
   <div class="resources-row" id="resourcesRow"></div>
+  <div class="world-pause-banner" id="worldPauseBanner" style="display:none;"></div>
+  <div class="decision-panel" id="decisionPanel" style="display:none;"></div>
 
   <div class="layout">
     <div class="log-panel">
@@ -359,7 +394,7 @@
 </div>
 
 <script>
-const VALID_PLAYERS = [1, 2, 3];
+const VALID_PLAYERS = [1, 2, 3, 4];
 
 const DEFAULT_API_BASE =  "https://zombie-sandbox.onrender.com";
 function getApiBase(){
@@ -686,6 +721,18 @@ function connectWebSocket(){
         slotScreen.style.display = "block";
         gameApp.style.display = "none";
       }
+    }else if(msg.type === "world_paused"){
+      roundStatusText = "The world is paused.";
+      renderWorldPauseBanner(msg);
+    }else if(msg.type === "decision_prompt"){
+      roomState.pendingInterrupt = msg;
+      renderWorldPauseBanner(msg);
+      renderInterruptPanel(msg);
+    }else if(msg.type === "world_resumed"){
+      roomState.pendingInterrupt = null;
+      roundStatusText = "";
+      hideWorldPauseUI();
+      renderAll();
     }else if(msg.type === "round_status"){
       roomState.pendingDecisions = msg.pendingDecisions || {};
       roundStatusText = msg.waitingOn?.length
@@ -1432,11 +1479,108 @@ function renderChat(){
   log.scrollTop = log.scrollHeight;
 }
 
+let interruptCountdownTimer = null;
+
+function interruptDeadlineSeconds(deadline){
+  if(!deadline) return null;
+  const end = Date.parse(deadline);
+  if(!Number.isFinite(end)) return null;
+  return Math.max(0, Math.ceil((end - Date.now()) / 1000));
+}
+
+function hideWorldPauseUI(){
+  document.getElementById("worldPauseBanner").style.display = "none";
+  document.getElementById("decisionPanel").style.display = "none";
+  if(interruptCountdownTimer){
+    clearInterval(interruptCountdownTimer);
+    interruptCountdownTimer = null;
+  }
+}
+
+function renderWorldPauseBanner(msg){
+  const banner = document.getElementById("worldPauseBanner");
+  if(!banner) return;
+  const who = Array.isArray(msg.whoIsDeciding)
+    ? msg.whoIsDeciding
+    : (roomState?.pendingInterrupt ? [mySlot] : []);
+  const names = who.map(slot => `Player ${slot}`).join(", ");
+  banner.innerHTML = `<strong>WORLD PAUSED</strong> — deciding: ${escapeHtml(names || "interrupted players")} · <span data-countdown="${escapeHtml(msg.deadline || roomState?.pendingInterrupt?.deadline || "")}"></span>`;
+  banner.style.display = "block";
+  startInterruptCountdown();
+}
+
+function startInterruptCountdown(){
+  if(interruptCountdownTimer) clearInterval(interruptCountdownTimer);
+  const tick = () => {
+    document.querySelectorAll("[data-countdown]").forEach(el => {
+      const seconds = interruptDeadlineSeconds(el.dataset.countdown);
+      el.textContent = seconds === null ? "" : `${seconds}s remaining`;
+    });
+  };
+  tick();
+  interruptCountdownTimer = setInterval(tick, 1000);
+}
+
+function renderInterruptPanel(prompt){
+  const panel = document.getElementById("decisionPanel");
+  if(!panel) return;
+  if(!prompt || prompt.runId !== roomState?.pendingInterrupt?.runId){
+    panel.style.display = "none";
+    return;
+  }
+  const locked = prompt.alreadyChosen === true;
+  const options = Array.isArray(prompt.options) ? prompt.options : [];
+  panel.innerHTML = `
+    <strong>Encounter decision</strong>
+    <p>${escapeHtml(prompt.sceneSummary || "Choose how to respond.")}</p>
+    ${locked ? `<p><strong>Locked:</strong> ${escapeHtml(prompt.optionId || "choice")}. Waiting for the other players.</p>` : ""}
+    <div class="decision-options">
+      ${options.map(option => {
+        const preview = option.preview || {effect:"neutral", reasons:[]};
+        const effectClass = `decision-preview-${preview.effect}`;
+        const costLabels = (option.costLabels || []).join(", ") || "No cost";
+        const requirementLabels = (option.requirementLabels || []).join(", ") || "Available";
+        const reasons = (preview.reasons || []).slice(0, 2).join(" · ");
+        return `
+          <button type="button" class="decision-option ${locked ? "locked" : ""}"
+            data-option-id="${escapeHtml(option.id)}" ${locked ? "disabled" : ""}>
+            <strong>${escapeHtml(option.label)}</strong>
+            <small>${escapeHtml(costLabels)} · ${escapeHtml(requirementLabels)}</small>
+            <small class="${effectClass}">${escapeHtml(preview.effect)} relative to hold${reasons ? ` — ${escapeHtml(reasons)}` : ""}</small>
+          </button>`;
+      }).join("")}
+    </div>`;
+  panel.style.display = "block";
+  if(!locked){
+    panel.querySelectorAll("[data-option-id]").forEach(button => {
+      button.addEventListener("click", () => {
+        if(!roomState.pendingInterrupt) return;
+        ws.send(JSON.stringify({
+          type:"interrupt_choice",
+          runId: roomState.pendingInterrupt.runId,
+          version: roomState.pendingInterrupt.version,
+          optionId: button.dataset.optionId,
+        }));
+        roomState.pendingInterrupt.alreadyChosen = true;
+        roomState.pendingInterrupt.optionId = button.dataset.optionId;
+        renderInterruptPanel(roomState.pendingInterrupt);
+      });
+    });
+  }
+}
+
 function renderAll(){
   if(mySlot !== null) activePlayer = mySlot;
   renderTabs();
   renderStats();
   renderRoundStatus();
+  const reconnectPrompt = roomState?.pendingInterrupt;
+  if(reconnectPrompt){
+    renderWorldPauseBanner(reconnectPrompt);
+    renderInterruptPanel(reconnectPrompt);
+  }else{
+    hideWorldPauseUI();
+  }
   renderStorySummary();
   renderPeriodOutcome();
   renderThreads();

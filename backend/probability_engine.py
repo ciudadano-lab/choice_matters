@@ -104,8 +104,10 @@ def run_chain(
         template = active_library.templates.get(chain_template)
         if template is None:
             raise ValueError(f"Unknown chain template {chain_template!r}")
+        resolved_chain_template = chain_template
     else:
         template = active_library.template_for(action.actionType)
+        resolved_chain_template = active_library.actions.get(action.actionType)
     if template is None:
         return ChainResult([], None, 0.0, False, None)
 
@@ -138,6 +140,7 @@ def run_chain(
             action,
             context,
             spec.kind,
+            resolved_chain_template,
         ):
             entry = {
                 "source": factor.log_source or factor.id,

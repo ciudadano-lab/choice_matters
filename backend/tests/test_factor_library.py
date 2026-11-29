@@ -254,6 +254,48 @@ def test_multiplayer_pacing_scale_uses_living_player_count(tmp_path):
     assert three_living_scale["value"] == pytest.approx(0.39)
 
 
+def test_multiplayer_pacing_scales_passive_chains_but_not_attack_chain():
+    state = _state()
+    library = get_library()
+
+    attack = _action("attack")
+    passive = _action("search")
+
+    attack_one = _record(
+        run_chain(state, attack, 1, library=library),
+        "encounter",
+    )
+    passive_one = _record(
+        run_chain(state, passive, 1, library=library),
+        "encounter",
+    )
+
+    multi_state = copy.deepcopy(state)
+    template = copy.deepcopy(multi_state["players"][0])
+    multi_state["players"] = [template]
+    for player_number in range(2, 5):
+        extra_player = copy.deepcopy(template)
+        extra_player["id"] = f"player_{player_number}"
+        multi_state["players"].append(extra_player)
+
+    attack_four = _record(
+        run_chain(multi_state, attack, 1, library=library),
+        "encounter",
+    )
+    passive_four = _record(
+        run_chain(multi_state, passive, 1, library=library),
+        "encounter",
+    )
+
+    assert attack_four.chance == pytest.approx(attack_one.chance)
+    assert not attack_four.scales
+    assert passive_four.chance < passive_one.chance
+    assert next(
+        item for item in passive_four.scales
+        if item["source"] == "multiplayer_pacing_scale"
+    )["value"] == pytest.approx(0.2)
+
+
 def test_fortification_counters_gate_and_encounter_until_its_expiry():
     world = {
         "currentDay": 1,

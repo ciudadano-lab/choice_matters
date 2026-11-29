@@ -124,11 +124,14 @@ Calc = Annotated[
 
 class AppliesTo(StrictModel):
     step_kinds: tuple[Literal["gate", "encounter"], ...] = Field(min_length=1)
+    chains: tuple[str, ...] = ()
 
     @model_validator(mode="after")
     def validate_unique_steps(self) -> AppliesTo:
         if len(set(self.step_kinds)) != len(self.step_kinds):
             raise ValueError("step_kinds must not contain duplicates")
+        if len(set(self.chains)) != len(self.chains):
+            raise ValueError("chains must not contain duplicates")
         return self
 
 
@@ -717,10 +720,16 @@ class FactorLibrary:
         action: Any,
         ctx: InputContext,
         step_kind: str,
+        chain_template: str | None = None,
     ) -> list[tuple[Factor, float]]:
         evaluated = []
         for factor in self.factors:
             if factor.status != "live" or step_kind not in factor.applies_to.step_kinds:
+                continue
+            if (
+                factor.applies_to.chains
+                and chain_template not in factor.applies_to.chains
+            ):
                 continue
             if factor.kind == "plan" and ctx.plan_features is None:
                 continue
@@ -911,6 +920,15 @@ def load_library(content_dir: str | Path) -> FactorLibrary:
             f"{chains_path}: ambient_night references unknown chain template "
             f"{chain_file.ambient_night.chain_template!r}"
         )
+    for factor in factors:
+        unknown_chains = sorted(
+            set(factor.applies_to.chains) - set(chain_file.templates)
+        )
+        if unknown_chains:
+            raise ValueError(
+                f"factor {factor.id}: applies_to.chains references unknown "
+                f"chain template(s): {', '.join(unknown_chains)}"
+            )
 
     ordered_factors = tuple(sorted(factors, key=lambda factor: (factor.order, factor.id)))
     templates = MappingProxyType(dict(chain_file.templates))

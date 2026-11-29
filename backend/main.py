@@ -1941,6 +1941,11 @@ async def _resume_paused_period(
         if next_paused_state is not None:
             await _announce_paused_run(room_code, after_state)
         else:
+            await manager.broadcast(room_code, {
+                "type": "world_resumed",
+                "runId": run_id,
+                "version": version,
+            })
             await _complete_round(room_code)
     except Exception as error:
         logger.exception(
