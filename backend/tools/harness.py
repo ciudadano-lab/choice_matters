@@ -26,14 +26,15 @@ from factor_library import (
     owned_item_ids as factor_owned_item_ids,
 )
 from economy import get_starting_resources
-from probability_config import CHANCE_MAX, CHANCE_MIN, TIME_SLOTS
+from probability_config import CHANCE_MAX, CHANCE_MIN, PLAN_MODIFIER_CAP, TIME_SLOTS
 from probability_engine import run_chain
 from plan_features import PlanFeatures
 from simulation_engine import StructuredAction
-from world_state import WorldState, generate_initial_world_state
+from world_state import WorldState, assign_spawn_to_player, generate_initial_world_state
 from world_tick import WorldEventQueue, WorldTick
 from world_content import load_world_content
 from tactical_options import load_tactical_options
+from information_layer import InformationLayer
 
 
 TARGET_MEAN_DAYS_BETWEEN_WORLD_PAUSES = (5.0, 10.0)
@@ -42,7 +43,7 @@ PLANNED_HURT_SERIOUS_MAX_RATIO = 0.85
 EARLY_DEATH_RATE_MAX = 0.05
 ORIGINAL_BOT_NAMES = ("careful", "forager", "builder", "diplomat", "aggressive", "random")
 PLAN_VARIANT_BOTS = ("careful_planned", "careful_sloppy")
-BOT_NAMES = ORIGINAL_BOT_NAMES + PLAN_VARIANT_BOTS + ("idle",)
+BOT_NAMES = ORIGINAL_BOT_NAMES + PLAN_VARIANT_BOTS + ("idle", "best_response")
 WORLD_SIM_SCENARIOS = ("baseline", "depleted_stores", "mild_shortage", "high_unrest")
 FACTION_STANCES = ("allied", "friendly", "neutral", "wary", "hostile", "war")
 WINDOW_DAYS = 10
@@ -133,6 +134,38 @@ def _death_cause(
     return "other"
 
 
+def _cap_impact_for_record(record: dict[str, Any]) -> tuple[bool, bool]:
+    outcome = record.get("encounterOutcome")
+    if not isinstance(outcome, dict):
+        return False, False
+    modifiers = outcome.get("modifiers", [])
+    if not isinstance(modifiers, list):
+        return False, False
+    base_delta = 0.0
+    tactical_delta = 0.0
+    cap_hit = False
+    for modifier in modifiers:
+        if not isinstance(modifier, dict):
+            continue
+        source = modifier.get("source")
+        delta = _finite_value(modifier.get("delta", 0))
+        if source == "encounter_modifier_cap":
+            cap_hit = delta != 0.0
+        elif isinstance(source, str) and source.startswith("tactic:"):
+            tactical_delta += delta
+        else:
+            base_delta += delta
+    without_tactic = max(
+        -PLAN_MODIFIER_CAP,
+        min(PLAN_MODIFIER_CAP, base_delta),
+    )
+    with_tactic = max(
+        -PLAN_MODIFIER_CAP,
+        min(PLAN_MODIFIER_CAP, base_delta + tactical_delta),
+    )
+    return cap_hit, with_tactic != without_tactic
+
+
 def _players_by_id(world: WorldState | dict[str, Any]) -> dict[str, dict[str, Any]]:
     players = _world_state_value(world, "players") or []
     return {
@@ -151,7 +184,7 @@ def _policy_for(
     world: dict[str, Any],
     player: dict[str, Any],
 ) -> dict[str, Any]:
-    if bot == "careful" or bot in PLAN_VARIANT_BOTS:
+    if bot == "careful" or bot in PLAN_VARIANT_BOTS or bot == "best_response":
         action_type, focus = _CAREFUL_POLICIES[(day_index // replan) % len(_CAREFUL_POLICIES)]
     elif bot == "forager":
         action_type, focus = "resource_policy", "scavenge supplies"
@@ -313,6 +346,34 @@ def _finite_player_stats(
                 )
 
 
+def _advance_lockstep_day(
+    world: WorldState,
+    tick: WorldTick,
+    event_queue: WorldEventQueue,
+) -> WorldState:
+    world, paused = tick.advance_period_until_interrupt(
+        world,
+        event_queue,
+        hours=24,
+        create_period_summary=False,
+    )
+    while paused is not None:
+        choices: dict[str, dict[str, str]] = {}
+        for pending in paused.pending_encounters:
+            item_key = "ambient" if pending.is_ambient else "primary"
+            choices.setdefault(pending.player_id, {})[item_key] = (
+                tick._choose_tactical_option_for_bot(pending, world)
+            )
+        world, paused = tick.resume_period(
+            world,
+            event_queue,
+            paused,
+            choices,
+            create_period_summary=False,
+        )
+    return world
+
+
 def _run_game(payload: dict[str, Any]) -> dict[str, Any]:
     seed = int(payload["seed"])
     bot = str(payload["bot"])
@@ -320,15 +381,33 @@ def _run_game(payload: dict[str, Any]) -> dict[str, Any]:
     days = int(payload["days"])
     replan = int(payload["replan"])
     lite = bool(payload["lite"])
+    lockstep = bool(payload.get("lockstep", False))
     if bot not in BOT_NAMES:
         raise ValueError(f"Unknown bot {bot!r}")
-    if not 1 <= player_count <= 3:
-        raise ValueError(f"Player count must be between 1 and 3, got {player_count}")
+    if not 1 <= player_count <= 4:
+        raise ValueError(f"Player count must be between 1 and 4, got {player_count}")
     if days <= 0 or replan <= 0:
         raise ValueError("days and replan must be positive")
 
     world = generate_initial_world_state([], seed).to_dict()
     world["players"] = world["players"][:player_count]
+    if player_count == 4:
+        world_object = WorldState.from_dict(world)
+        fourth_player = copy.deepcopy(world_object.players[2])
+        fourth_player["id"] = "player_4"
+        fourth_player["name"] = "Player 4"
+        assign_spawn_to_player(fourth_player, seed, 4, world_object.locations)
+        world_object.players.append(fourth_player)
+        for faction in world_object.factions:
+            dispositions = faction.get("player_dispositions")
+            if isinstance(dispositions, dict):
+                dispositions["player_4"] = dispositions.get(
+                    "player_3",
+                    faction.get("player_disposition", 0),
+                )
+        InformationLayer().initialize_player_discoveries(world_object)
+        world_object.refresh_layers()
+        world = world_object.to_dict()
     world["resources"] = get_starting_resources(player_count)
     if lite:
         world.get("cityLayout", {}).pop("roadNetwork", None)
@@ -343,9 +422,16 @@ def _run_game(payload: dict[str, Any]) -> dict[str, Any]:
         if not _is_alive(player)
     }
     game_days: list[dict[str, Any]] = []
+    state_hashes: list[str] = []
     daily_rows: list[dict[str, Any]] = []
     window_snapshots: list[dict[str, Any]] = []
     option_usage_counts: dict[str, int] = {}
+    option_outcome_counts: dict[str, dict[str, int]] = {}
+    cap_impact_counts = {
+        "encounters": 0,
+        "cap_hits": 0,
+        "tactics_effective": 0,
+    }
 
     for day_index in range(days):
         simulated_day = day_index + 1
@@ -370,7 +456,10 @@ def _run_game(payload: dict[str, Any]) -> dict[str, Any]:
                 )
 
         _mark_lite_road_network(world, lite)
-        world = tick.advance_policy_day(world, WorldEventQueue())
+        if lockstep:
+            world = _advance_lockstep_day(world, tick, WorldEventQueue())
+        else:
+            world = tick.advance_policy_day(world, WorldEventQueue())
         _remove_road_network(world, lite)
         records = tick.last_policy_day_outcomes
         if world.currentDay != day_start + 1 or world.currentTime != "06:00":
@@ -410,6 +499,18 @@ def _run_game(payload: dict[str, Any]) -> dict[str, Any]:
                 option_usage_counts[chosen_option] = (
                     option_usage_counts.get(chosen_option, 0) + 1
                 )
+                option_outcome_counts.setdefault(
+                    chosen_option,
+                    {"encounters": 0, "injuries": 0, "deaths": 0},
+                )
+                encounter_outcome = record.get("encounterOutcome")
+                if isinstance(encounter_outcome, dict) and isinstance(
+                    encounter_outcome.get("outcome"),
+                    str,
+                ):
+                    option_outcome_counts[chosen_option]["encounters"] += 1
+                    if encounter_outcome["outcome"] in {"hurt", "serious"}:
+                        option_outcome_counts[chosen_option]["injuries"] += 1
             gates = [
                 step for step in record["rollLog"]
                 if step.get("kind") == "gate"
@@ -430,19 +531,45 @@ def _run_game(payload: dict[str, Any]) -> dict[str, Any]:
                 if name in day_encounter_outcomes:
                     day_encounter_outcomes[name] += 1
                     day_encounter_injuries += int(name in {"hurt", "serious"})
+                if bot == "careful_planned":
+                    cap_hit, tactic_effective = _cap_impact_for_record(record)
+                    cap_impact_counts["encounters"] += 1
+                    cap_impact_counts["cap_hits"] += int(cap_hit)
+                    cap_impact_counts["tactics_effective"] += int(tactic_effective)
 
         day_death_causes = {cause: 0 for cause in DEATH_CAUSES}
         day_deaths = 0
+        newly_dead_players: list[tuple[str, str]] = []
         players_after_tick = _players_by_id(world)
         for player_id, player in players_after_tick.items():
             if player_id in already_dead or _is_alive(player):
                 continue
             already_dead.add(player_id)
-            day_deaths += 1
-            day_death_causes[_death_cause(
+            death_cause = _death_cause(
                 players_before_tick[player_id],
                 player,
-            )] += 1
+            )
+            newly_dead_players.append((player_id, death_cause))
+            day_deaths += 1
+            day_death_causes[death_cause] += 1
+        for player_id, death_cause in newly_dead_players:
+            if death_cause != "combat/injury":
+                continue
+            qualifying_records = [
+                record
+                for record in records
+                if record.get("playerId") == player_id
+                and isinstance(record.get("chosenOption"), str)
+                and isinstance(record.get("encounterOutcome"), dict)
+                and record["encounterOutcome"].get("outcome") in {"hurt", "serious"}
+            ]
+            if qualifying_records:
+                option_id = qualifying_records[-1]["chosenOption"]
+                option_outcome_counts.setdefault(
+                    option_id,
+                    {"encounters": 0, "injuries": 0, "deaths": 0},
+                )
+                option_outcome_counts[option_id]["deaths"] += 1
 
         primary_records = {
             record["playerId"]: record
@@ -479,6 +606,11 @@ def _run_game(payload: dict[str, Any]) -> dict[str, Any]:
             })
 
         _finite_player_stats(world, seed=seed, day=simulated_day, bot=bot)
+        state_hashes.append(
+            _world_state_sha256(
+                world if isinstance(world, WorldState) else WorldState.from_dict(world)
+            )
+        )
         game_days.append({
             "day": simulated_day,
             "pause": bool(pause_slots),
@@ -528,9 +660,12 @@ def _run_game(payload: dict[str, Any]) -> dict[str, Any]:
         "bot": bot,
         "players": player_count,
         "days": game_days,
+        "state_hashes": state_hashes,
         "windows": window_snapshots,
         "per_day": daily_rows,
         "option_usage_counts": option_usage_counts,
+        "option_outcome_counts": option_outcome_counts,
+        "cap_impact_counts": cap_impact_counts,
     }
 
 
@@ -582,6 +717,7 @@ def _aggregate(
     bots: list[str],
     replan: int,
     lite: bool,
+    lockstep: bool = False,
 ) -> dict[str, Any]:
     ordered_results = sorted(
         game_results,
@@ -726,6 +862,38 @@ def _aggregate(
                 )
                 for slot_name, _ in TIME_SLOTS
             }
+            option_usage_counts = {
+                option_id: sum(
+                    game.get("option_usage_counts", {}).get(option_id, 0)
+                    for game in group_games
+                )
+                for option_id in option_ids
+            }
+            total_option_choices = sum(option_usage_counts.values())
+            option_usage_shares = {
+                option_id: count / total_option_choices
+                if total_option_choices else 0.0
+                for option_id, count in option_usage_counts.items()
+            }
+            option_outcome_counts = {
+                option_id: {
+                    metric: sum(
+                        game.get("option_outcome_counts", {})
+                        .get(option_id, {})
+                        .get(metric, 0)
+                        for game in group_games
+                    )
+                    for metric in ("encounters", "injuries", "deaths")
+                }
+                for option_id in option_ids
+            }
+            cap_impact_counts = {
+                metric: sum(
+                    game.get("cap_impact_counts", {}).get(metric, 0)
+                    for game in group_games
+                )
+                for metric in ("encounters", "cap_hits", "tactics_effective")
+            }
             groups.append({
                 "bot": bot,
                 "players": player_count,
@@ -733,13 +901,15 @@ def _aggregate(
                 "encounters": encounters_total,
                 "encounter_outcome_counts": encounter_outcome_counts,
                 "encounter_injuries": encounter_injuries,
-                "option_usage_counts": {
-                    option_id: sum(
-                        game.get("option_usage_counts", {}).get(option_id, 0)
-                        for game in group_games
-                    )
-                    for option_id in option_ids
-                },
+                "option_usage_counts": option_usage_counts,
+                "option_usage_shares": option_usage_shares,
+                "option_outcome_counts": option_outcome_counts,
+                "cap_impact_counts": cap_impact_counts,
+                "options_over_60_percent": [
+                    option_id
+                    for option_id, share in option_usage_shares.items()
+                    if share > 0.60
+                ],
                 "pause_rate_by_slot": slot_pause_rates,
                 "injuries_per_encounter": (
                     encounter_injuries / encounters_total
@@ -791,6 +961,7 @@ def _aggregate(
             "bots": bots,
             "replan": replan,
             "lite": lite,
+            "lockstep": lockstep,
             "window_days": WINDOW_DAYS,
         },
         "groups": groups,
@@ -806,11 +977,12 @@ def run_play(
     replan: int,
     workers: int = 1,
     lite: bool = True,
+    lockstep: bool = False,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     if games <= 0 or days <= 0 or replan <= 0 or workers <= 0:
         raise ValueError("games, days, replan, and workers must be positive")
-    if not players or any(player_count not in (1, 2, 3) for player_count in players):
-        raise ValueError("players must contain values from 1 through 3")
+    if not players or any(player_count not in (1, 2, 3, 4) for player_count in players):
+        raise ValueError("players must contain values from 1 through 4")
     if not bots or any(bot not in BOT_NAMES for bot in bots):
         raise ValueError(f"bots must contain values from {', '.join(BOT_NAMES)}")
 
@@ -822,6 +994,7 @@ def run_play(
             "days": days,
             "replan": replan,
             "lite": lite,
+            "lockstep": lockstep,
         }
         for bot in bots
         for player_count in players
@@ -845,6 +1018,7 @@ def run_play(
         bots=bots,
         replan=replan,
         lite=lite,
+        lockstep=lockstep,
     )
     rows = [
         row
@@ -1626,6 +1800,7 @@ def _check_determinism(
     replan: int,
     workers: int,
     lite: bool,
+    lockstep: bool = False,
 ) -> None:
     payloads = [
         {
@@ -1635,6 +1810,7 @@ def _check_determinism(
             "days": days,
             "replan": replan,
             "lite": lite,
+            "lockstep": lockstep,
         }
         for bot in bots
         for player_count in players
@@ -1749,6 +1925,55 @@ def _print_tactical_option_usage(report: dict[str, Any]) -> None:
             for option_id in option_ids
         )
         print(f"{group['bot']} K={group['players']}: {values}")
+    best_response_groups = [
+        group for group in report["groups"]
+        if group["bot"] == "best_response"
+    ]
+    if best_response_groups:
+        print("\nBest-response option-choice shares (WARN above 60%):")
+        for group in best_response_groups:
+            shares = group.get("option_usage_shares", {})
+            dominant = group.get("options_over_60_percent", [])
+            status = "WARN" if dominant else "PASS"
+            print(
+                f"{status} K={group['players']}: "
+                + " ".join(
+                    f"{option_id}={shares.get(option_id, 0.0):.1%}"
+                    for option_id in option_ids
+                )
+                + (f"; over-60%={','.join(dominant)}" if dominant else "")
+            )
+    planned_groups = [
+        group for group in report["groups"]
+        if group["bot"] == "careful_planned"
+    ]
+    if planned_groups:
+        print("\nCareful-planned shared 0.12 modifier-cap impact:")
+        for group in planned_groups:
+            metrics = group.get("cap_impact_counts", {})
+            encounters = metrics.get("encounters", 0)
+            cap_hits = metrics.get("cap_hits", 0)
+            effective = metrics.get("tactics_effective", 0)
+            print(
+                f"K={group['players']}: cap reached {cap_hits}/{encounters} "
+                f"({cap_hits / encounters:.1%}); tactics changed capped modifier "
+                f"{effective}/{encounters} ({effective / encounters:.1%})"
+                if encounters
+                else f"K={group['players']}: no tactic encounter outcomes"
+            )
+    print("\nEncounter injuries and combat deaths by chosen option:")
+    for group in report["groups"]:
+        outcomes = group.get("option_outcome_counts", {})
+        measured = [
+            f"{option_id}: {values.get('injuries', 0)}/"
+            f"{values.get('encounters', 0)} injury encounters "
+            f"({values.get('injuries', 0) / values.get('encounters', 1):.1%}), "
+            f"{values.get('deaths', 0)} combat deaths"
+            for option_id, values in outcomes.items()
+            if values.get("encounters", 0)
+        ]
+        if measured:
+            print(f"{group['bot']} K={group['players']}: " + "; ".join(measured))
 
 
 def _print_economy_health(report: dict[str, Any]) -> None:
@@ -2255,6 +2480,11 @@ def _build_parser() -> argparse.ArgumentParser:
     lite_group.add_argument("--lite", dest="lite", action="store_true", default=True)
     lite_group.add_argument("--no-lite", dest="lite", action="store_false")
     play.add_argument("--check-determinism", action="store_true")
+    play.add_argument(
+        "--lockstep",
+        action="store_true",
+        help="Drive the real pausable period API with deterministic bot choices.",
+    )
 
     sweep = commands.add_parser("sweep", help="Run the analytic probability-factor sweep.")
     sweep.add_argument("--out", type=Path, default=_default_out())
@@ -2355,8 +2585,8 @@ def main(argv: list[str] | None = None) -> int:
 
     players = _parse_csv_values(args.players, cast=int, option="players")
     bots = _parse_csv_values(args.bots, cast=str, option="bots")
-    if any(player not in (1, 2, 3) for player in players):
-        parser.error("--players values must be 1, 2, or 3")
+    if any(player not in (1, 2, 3, 4) for player in players):
+        parser.error("--players values must be 1, 2, 3, or 4")
     if any(bot not in BOT_NAMES for bot in bots):
         parser.error(f"--bots values must be {', '.join(BOT_NAMES)}")
     if args.games <= 0 or args.days <= 0 or args.replan <= 0 or args.workers <= 0:
@@ -2371,6 +2601,7 @@ def main(argv: list[str] | None = None) -> int:
             replan=args.replan,
             workers=args.workers,
             lite=args.lite,
+            lockstep=args.lockstep,
         )
         print(f"PASS --check-determinism ({min(args.games, 3)} seeded games per group)")
 
@@ -2383,6 +2614,7 @@ def main(argv: list[str] | None = None) -> int:
         replan=args.replan,
         workers=args.workers,
         lite=args.lite,
+        lockstep=args.lockstep,
     )
     elapsed = time.perf_counter() - start
     _write_play_outputs(args.out, report, rows)

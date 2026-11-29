@@ -373,6 +373,19 @@ def test_harness_bots_use_simple_deterministic_tactical_policies():
         pending,
         WorldState.from_dict(world),
     ) == "fight"
+    best_response = WorldTick(seed=42, tactical_option_policy="best_response")
+    selected = best_response._choose_tactical_option_for_bot(
+        pending,
+        WorldState.from_dict(world),
+    )
+    assert selected in {
+        option["id"]
+        for option in get_available_tactical_options(pending.to_dict(), world)
+    }
+    assert selected == best_response._choose_tactical_option_for_bot(
+        pending,
+        WorldState.from_dict(world),
+    )
 
 
 def test_unavailable_choice_falls_back_after_another_player_spends_last_food():

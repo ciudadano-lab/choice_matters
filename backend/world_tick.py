@@ -445,6 +445,7 @@ class WorldTick:
         *,
         hours: int = 24,
         room_state: dict[str, Any] | None = None,
+        create_period_summary: bool = True,
     ) -> tuple[WorldState, PausedRun | None]:
         return self._run_period(
             world_state,
@@ -452,7 +453,7 @@ class WorldTick:
             period_days=max(1, hours // 24),
             interactive=True,
             room_state=room_state,
-            create_period_summary=True,
+            create_period_summary=create_period_summary,
         )
 
     def resume_period(
@@ -463,6 +464,7 @@ class WorldTick:
         choices: dict[str, Any] | None = None,
         *,
         room_state: dict[str, Any] | None = None,
+        create_period_summary: bool = True,
     ) -> tuple[WorldState, PausedRun | None]:
         """Resume a pause using per-player choices.
 
@@ -481,7 +483,7 @@ class WorldTick:
             period_days=paused.period_days,
             interactive=True,
             room_state=room_state,
-            create_period_summary=True,
+            create_period_summary=create_period_summary,
             paused_run=paused,
             choices=choices or {},
         )
@@ -1047,6 +1049,33 @@ class WorldTick:
         available = get_available_tactical_options(item.to_dict(), world)
         option_ids = sorted(option["id"] for option in available)
         if not option_ids:
+            return get_default_tactical_option_id()
+        if self.tactical_option_policy == "best_response":
+            scored_options = []
+            for option in available:
+                outcome, _reason = resolve_pending_encounter(
+                    item.to_dict(),
+                    world,
+                    chosen_option=option["id"],
+                )
+                if outcome is None:
+                    continue
+                probabilities = outcome.probabilities
+                expected_severity = (
+                    probabilities.get("close_call", 0.0)
+                    + 2.0 * probabilities.get("hurt", 0.0)
+                    + 3.0 * probabilities.get("serious", 0.0)
+                )
+                costs = option["costs"]
+                scored_options.append((
+                    expected_severity,
+                    costs.get("stamina", 0),
+                    costs.get("noise", 0),
+                    len(costs.get("items", [])),
+                    option["id"],
+                ))
+            if scored_options:
+                return min(scored_options)[-1]
             return get_default_tactical_option_id()
         priorities = {
             "careful": ("hide", "flee", "barricade", "hold"),

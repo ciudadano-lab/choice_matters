@@ -3,6 +3,7 @@ import ast
 import hashlib
 import json
 import copy
+import logging
 import os
 import re
 import sys
@@ -23,7 +24,11 @@ if str(BACKEND_DIR) not in sys.path:
 
 from action_registry import get_prompt_action_types
 from economy import apply_action_yield
-from env_config import INTERRUPT_TIMEOUT_SECONDS, load_backend_env
+from env_config import (
+    INTERRUPT_TIMEOUT_SECONDS,
+    PAUSED_RUN_RECOVERY_INTERVAL_SECONDS,
+    load_backend_env,
+)
 from game_data import (
     POLICY_ACTION_TYPES,
     STRATEGIC_PERIOD_DAYS,
@@ -61,6 +66,7 @@ from encounter_resolution import (
 load_backend_env()
 
 MAX_STRIPPED_CLAIM_LENGTH = 240
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -159,15 +165,27 @@ init_db()
 
 
 async def recover_paused_period_timers() -> None:
-    for room_code, _ in list_rooms():
+    persisted_rooms = list_rooms()
+    paused_room_codes = {
+        room_code
+        for room_code, state in persisted_rooms
+        if isinstance(state.get("pausedRun"), dict)
+    }
+    _paused_rooms.intersection_update(paused_room_codes)
+    _paused_rooms.update(paused_room_codes)
+    await _recover_tracked_paused_room_timers()
+
+
+async def _recover_tracked_paused_room_timers() -> None:
+    for room_code in sorted(_paused_rooms):
         async with get_room_lock(room_code):
-            if _has_live_interrupt_timer(room_code):
-                continue
             state = get_room(room_code)
-            if not isinstance(state, dict):
-                continue
-            paused = state.get("pausedRun")
+            paused = state.get("pausedRun") if isinstance(state, dict) else None
             if not isinstance(paused, dict):
+                _paused_rooms.discard(room_code)
+                continue
+            _paused_rooms.add(room_code)
+            if _has_live_interrupt_timer(room_code):
                 continue
             deadline = state.get("interruptDeadline")
             try:
@@ -184,7 +202,7 @@ async def recover_paused_period_timers() -> None:
 async def _paused_period_timer_recovery_loop() -> None:
     while True:
         await asyncio.sleep(PAUSED_RUN_RECOVERY_INTERVAL_SECONDS)
-        await recover_paused_period_timers()
+        await _recover_tracked_paused_room_timers()
 
 
 @app.get('/ping', status_code=status.HTTP_200_OK, include_in_schema=False)
@@ -276,10 +294,10 @@ def api_get_room(code: str):
 _room_locks: dict[str, asyncio.Lock] = {}
 _round_processing: set[str] = set()
 _resume_in_progress: set[str] = set()
+_paused_rooms: set[str] = set()
 _round_timeout_tasks: dict[str, asyncio.Task] = {}
 _interrupt_timeout_tasks: dict[str, asyncio.Task] = {}
 ROUND_TIMEOUT_SECONDS = 90
-PAUSED_RUN_RECOVERY_INTERVAL_SECONDS = 5
 RESUME_RETRY_DELAY_SECONDS = 0.05
 SURVIVOR_CALLSIGNS = ["Ash", "Beacon", "Cinder", "Drift", "Ember", "Flint", "Harbor", "Morrow", "Rook"]
 
@@ -1598,6 +1616,7 @@ async def _advance_policy_period(room_code: str) -> bool:
             paused.queued_events.clear()
             paused_state = paused.to_dict()
             state["pausedRun"] = paused_state
+            _paused_rooms.add(room_code)
             state["interruptChoices"] = {}
             state["interruptDeadline"] = _new_interrupt_deadline()
             _schedule_interrupt_timeout(
@@ -1607,6 +1626,7 @@ async def _advance_policy_period(room_code: str) -> bool:
             )
         else:
             state.pop("pausedRun", None)
+            _paused_rooms.discard(room_code)
             state.pop("interruptChoices", None)
             state.pop("interruptDeadline", None)
         await save_room(room_code, state)
@@ -1890,6 +1910,7 @@ async def _resume_paused_period(
                     if paused is not None:
                         next_paused_state = paused.to_dict()
                         state["pausedRun"] = next_paused_state
+                        _paused_rooms.add(room_code)
                         state["interruptChoices"] = {}
                         state["interruptDeadline"] = _new_interrupt_deadline()
                         _schedule_interrupt_timeout(
@@ -1899,6 +1920,7 @@ async def _resume_paused_period(
                         )
                     else:
                         state.pop("pausedRun", None)
+                        _paused_rooms.discard(room_code)
                         state.pop("interruptChoices", None)
                         state.pop("interruptDeadline", None)
                     await save_room(room_code, state)
@@ -1920,6 +1942,15 @@ async def _resume_paused_period(
             await _announce_paused_run(room_code, after_state)
         else:
             await _complete_round(room_code)
+    except Exception as error:
+        logger.exception(
+            "Failed to resume paused run for room %s (runId=%s, version=%s): %s",
+            room_code,
+            run_id,
+            version,
+            error,
+        )
+        raise
     finally:
         if owns_resume_guard:
             _resume_in_progress.discard(room_code)

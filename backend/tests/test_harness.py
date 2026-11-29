@@ -11,6 +11,7 @@ from tools.harness import (
     BOT_NAMES,
     _aggregate_stance_distributions,
     _check_determinism,
+    _cap_impact_for_record,
     _known_location_ids,
     _owned_item_ids,
     _policy_for,
@@ -148,6 +149,65 @@ def test_world_pause_rate_bounds_player_interrupt_rate():
             assert metrics["world_pause_rate"] == metrics["per_player_interrupt_rate"]
         else:
             assert metrics["world_pause_rate"] >= metrics["per_player_interrupt_rate"]
+
+
+def test_cap_impact_report_distinguishes_capped_and_effective_tactics():
+    cap_hit, effective = _cap_impact_for_record({
+        "encounterOutcome": {
+            "modifiers": [
+                {"source": "base", "delta": 0.1},
+                {"source": "tactic:hide", "delta": 0.08},
+                {"source": "encounter_modifier_cap", "delta": -0.06},
+            ],
+        },
+    })
+    assert cap_hit is True
+    assert effective is True
+
+    cap_hit, effective = _cap_impact_for_record({
+        "encounterOutcome": {
+            "modifiers": [
+                {"source": "base", "delta": 0.2},
+                {"source": "tactic:hide", "delta": 0.08},
+                {"source": "encounter_modifier_cap", "delta": -0.16},
+            ],
+        },
+    })
+    assert cap_hit is True
+    assert effective is False
+
+
+def test_lockstep_mode_matches_straight_through_for_same_seed_and_bot_choices():
+    payload = {
+        "seed": 17,
+        "bot": "careful",
+        "players": 2,
+        "days": 20,
+        "replan": 7,
+        "lite": True,
+    }
+
+    straight_through = _run_game({**payload, "lockstep": False})
+    lockstep = _run_game({**payload, "lockstep": True})
+
+    assert any(day["interrupts"] for day in lockstep["days"])
+    assert lockstep["state_hashes"] == straight_through["state_hashes"]
+    assert lockstep["per_day"] == straight_through["per_day"]
+
+
+def test_harness_supports_fourth_player_without_changing_existing_starting_players():
+    game = _run_game({
+        "seed": 17,
+        "bot": "careful",
+        "players": 4,
+        "days": 1,
+        "replan": 1,
+        "lite": True,
+    })
+
+    assert game["players"] == 4
+    assert len(game["per_day"]) == 4
+    assert {row["slot"] for row in game["per_day"]} == {1, 2, 3, 4}
 
 
 def test_world_sim_reports_settlement_history_and_is_deterministic():

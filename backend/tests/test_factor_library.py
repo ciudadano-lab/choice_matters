@@ -33,6 +33,7 @@ EXPECTED_FACTOR_IDS = {
     "countermeasures",
     "approach_fits",
     "approach_mismatch",
+    "multiplayer_interrupt_pacing",
 }
 EXPECTED_LOG_SOURCES = {
     "location_danger",
@@ -54,6 +55,7 @@ EXPECTED_LOG_SOURCES = {
     "countermeasures",
     "approach_fits",
     "approach_mismatch",
+    "multiplayer_interrupt_pacing",
 }
 
 
@@ -162,12 +164,13 @@ def _record(result, name):
     return next(step for step in result.steps if step.name == name)
 
 
-def test_shipped_content_has_twenty_factor_records_nineteen_sources_and_five_templates():
+def test_shipped_content_has_twenty_one_factor_records_and_five_templates():
     library = get_library()
 
     assert {factor.id for factor in library.factors} == EXPECTED_FACTOR_IDS
-    assert len(library.factors) == 20
+    assert len(library.factors) == 21
     assert {factor.log_source or factor.id for factor in library.factors} == EXPECTED_LOG_SOURCES
+    assert len(EXPECTED_LOG_SOURCES) == 20
     assert len(library.templates) == 5
     assert set(library.templates) == {
         "noticed_chain", "noise_chain", "travel_chain", "attack_chain",
@@ -179,6 +182,47 @@ def test_shipped_content_has_twenty_factor_records_nineteen_sources_and_five_tem
         "establish_settlement", "defend", "attack", "fortify", "craft_repair",
         "signal",
     }
+
+
+def test_multiplayer_pacing_counter_scales_with_living_players():
+    state = _state()
+    action = _action()
+    library = get_library()
+    single = _record(run_chain(state, action, 1, library=library), "encounter")
+    single_pacing_counter = next(
+        item for item in single.counters
+        if item["source"] == "multiplayer_interrupt_pacing"
+    )
+    assert single_pacing_counter["delta"] == pytest.approx(0.05)
+
+    multi_state = copy.deepcopy(state)
+    template = copy.deepcopy(multi_state["players"][0])
+    multi_state["players"] = [template]
+    for player_number in range(2, 5):
+        extra_player = copy.deepcopy(template)
+        extra_player["id"] = f"player_{player_number}"
+        multi_state["players"].append(extra_player)
+    multi = _record(
+        run_chain(multi_state, action, 1, library=library),
+        "encounter",
+    )
+
+    pacing_counter = next(
+        item for item in multi.counters
+        if item["source"] == "multiplayer_interrupt_pacing"
+    )
+    assert pacing_counter["delta"] == pytest.approx(0.2)
+    assert multi.chance < single.chance
+    multi_state["players"][-1]["alive"] = False
+    three_living = _record(
+        run_chain(multi_state, action, 1, library=library),
+        "encounter",
+    )
+    three_living_counter = next(
+        item for item in three_living.counters
+        if item["source"] == "multiplayer_interrupt_pacing"
+    )
+    assert three_living_counter["delta"] == pytest.approx(0.15)
 
 
 def test_fortification_counters_gate_and_encounter_until_its_expiry():

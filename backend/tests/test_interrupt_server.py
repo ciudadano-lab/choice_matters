@@ -422,3 +422,24 @@ def test_timer_recovery_reschedules_paused_run_without_live_timer(monkeypatch):
     asyncio.run(main.recover_paused_period_timers())
 
     assert scheduled == [("TEST2", room["pausedRun"], room["interruptDeadline"])]
+
+
+def test_tracked_timer_recovery_does_not_scan_all_rooms(monkeypatch):
+    room = _room()
+    scheduled = []
+    monkeypatch.setattr(main, "_paused_rooms", {"TEST3"})
+    monkeypatch.setattr(
+        main,
+        "list_rooms",
+        lambda: (_ for _ in ()).throw(AssertionError("unexpected full room scan")),
+    )
+    monkeypatch.setattr(main, "get_room", lambda _code: room)
+    monkeypatch.setattr(
+        main,
+        "_schedule_interrupt_timeout",
+        lambda code, paused, deadline: scheduled.append((code, paused, deadline)),
+    )
+
+    asyncio.run(main._recover_tracked_paused_room_timers())
+
+    assert scheduled == [("TEST3", room["pausedRun"], room["interruptDeadline"])]

@@ -608,6 +608,25 @@ def _input_companion_count(
     return sum(companion is not None for companion in companions)
 
 
+def _input_living_player_count(
+    state: dict[str, Any], action: Any, ctx: InputContext
+) -> int:
+    players = state.get("players", [])
+    if isinstance(players, dict):
+        records = list(players.values())
+    elif isinstance(players, list):
+        records = players
+    else:
+        return 0
+    living_count = sum(
+        player.get("alive", True) is not False
+        and _finite_number(player.get("health", 100)) > 0
+        for player in records
+        if isinstance(player, dict)
+    )
+    return living_count
+
+
 INPUT_REGISTRY: Mapping[str, InputFunction] = MappingProxyType({
     "location.dangerLevel": _input_location_danger,
     "location.fortified": _input_location_fortified,
@@ -627,6 +646,7 @@ INPUT_REGISTRY: Mapping[str, InputFunction] = MappingProxyType({
     "actor.stress": _input_actor_stress,
     "actor.active_status_effect_count": _input_active_status_effect_count,
     "actor.companion_count": _input_companion_count,
+    "world.living_player_count": _input_living_player_count,
 })
 _NUMERIC_INPUTS = frozenset({
     "location.dangerLevel",
@@ -636,6 +656,7 @@ _NUMERIC_INPUTS = frozenset({
     "actor.stress",
     "actor.active_status_effect_count",
     "actor.companion_count",
+    "world.living_player_count",
     "plan.known_location_ratio",
     "plan.unknown_location_ratio",
     "plan.owned_item_ratio",

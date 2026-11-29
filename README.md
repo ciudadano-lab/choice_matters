@@ -201,6 +201,8 @@ Open `frontend/index.html` in your browser (or the served URL on port 8000).
 | `GROQ_API_KEY` | API key for the LLM calls (never commit it) |
 | `GROQ_MODEL` | Narration model (default `openai/gpt-oss-120b`) |
 | `GROQ_PARSE_MODEL` | Parsing model (default `openai/gpt-oss-20b`) |
+| `INTERRUPT_TIMEOUT_SECONDS` | Seconds before unanswered interrupt choices default (default `60`) |
+| `PAUSED_RUN_RECOVERY_INTERVAL_SECONDS` | Seconds between checks for missing paused-run timers (default `5`) |
 | `DATA_DIR` | Runtime data folder (used in deployment) |
 
 Keep secrets in `.env` (git-ignored). Only `.env.example` is committed.

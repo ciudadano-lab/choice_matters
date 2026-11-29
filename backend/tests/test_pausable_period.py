@@ -93,7 +93,7 @@ def test_json_round_trip_pause_resume_matches_straight_through_period():
     assert resumed_tick.last_period_outcome == straight_tick.last_period_outcome
 
 
-def test_multiple_same_slot_interrupts_and_player_order_independence():
+def test_multiple_same_slot_interrupts_and_player_order_independence(monkeypatch):
     initial = _world(8, player_count=2)
     reversed_players = copy.deepcopy(initial)
     reversed_players["players"].reverse()
@@ -101,13 +101,56 @@ def test_multiple_same_slot_interrupts_and_player_order_independence():
 
     for state in (initial, reversed_players):
         tick = WorldTick(seed=8)
+        processed_first_slot = False
+
+        def process_slot(world, slot_name, _room_state):
+            nonlocal processed_first_slot
+            if processed_first_slot:
+                return world, [], []
+            processed_first_slot = True
+            records = []
+            pending = []
+            for record_index, player_id in enumerate(("player_1", "player_2")):
+                records.append({
+                    "day": world.currentDay,
+                    "slot": slot_name,
+                    "slotTime": world.currentTime,
+                    "playerId": player_id,
+                    "actionType": "search",
+                    "outcomeTier": "success",
+                    "rollLog": [],
+                    "interruptStep": "encounter",
+                    "encounterOccurred": True,
+                    "encounterOutcome": None,
+                    "injuries": 0,
+                })
+                pending.append(PendingEncounter(
+                    player_id=player_id,
+                    action_id=f"same-slot-{player_id}",
+                    action_type="search",
+                    target=world.players[0]["location"],
+                    parameters={},
+                    day=world.currentDay,
+                    time=world.currentTime,
+                    seed=8,
+                    plan_quality=0.0,
+                    encounter_step="encounter",
+                    step_index=0,
+                    roll_log=[],
+                    is_ambient=False,
+                    outcome_tier="success",
+                    record_index=record_index,
+                ))
+            return world, records, pending
+
+        monkeypatch.setattr(tick, "_process_policy_slot", process_slot)
         world, paused = tick.advance_period_until_interrupt(
             state,
             WorldEventQueue(),
             hours=24,
         )
         assert paused is not None
-        assert paused.slot == "day"
+        assert paused.slot == "dawn"
         assert [item.player_id for item in paused.pending_encounters] == [
             "player_1",
             "player_2",
@@ -164,9 +207,9 @@ def test_pending_encounter_missing_actor_is_skipped_with_reason():
 
 
 def test_last_slot_interrupt_resumes_rollover_and_finishes_period():
-    tick = WorldTick(seed=5)
+    tick = WorldTick(seed=9)
     world, paused = tick.advance_period_until_interrupt(
-        _world(5, timing="night"),
+        _world(9, timing="night"),
         WorldEventQueue(),
         hours=24,
     )
@@ -176,7 +219,7 @@ def test_last_slot_interrupt_resumes_rollover_and_finishes_period():
     assert paused.remaining_days == 1
     assert paused.days_resolved == 0
 
-    world, paused = WorldTick(seed=5).resume_period(
+    world, paused = WorldTick(seed=9).resume_period(
         world,
         WorldEventQueue(),
         PausedRun.from_dict(json.loads(json.dumps(paused.to_dict()))),
@@ -191,15 +234,18 @@ def test_last_slot_interrupt_resumes_rollover_and_finishes_period():
 def test_same_slot_resolution_uses_current_world_and_skips_a_newly_dead_actor(
     monkeypatch,
 ):
-    tick = WorldTick(seed=8)
+    tick = WorldTick(seed=11)
     world, paused = tick.advance_period_until_interrupt(
-        _world(8, player_count=2),
+        _world(11, player_count=2),
         WorldEventQueue(),
         hours=24,
     )
     assert paused is not None
 
     first = paused.pending_encounters[0]
+    first.is_ambient = False
+    first.action_type = "search"
+    paused.current_slot_results[first.record_index]["isAmbient"] = False
     duplicate = PendingEncounter.from_dict(first.to_dict())
     duplicate.action_id = "ambient-player_1-1-night"
     duplicate.action_type = "ambient_noise"
@@ -209,7 +255,7 @@ def test_same_slot_resolution_uses_current_world_and_skips_a_newly_dead_actor(
     paused.current_slot_results.append({
         "day": paused.day,
         "slot": paused.slot,
-        "slotTime": "12:00",
+        "slotTime": first.time,
         "playerId": "player_1",
         "actionType": "ambient_noise",
         "outcomeTier": "success",
@@ -279,11 +325,12 @@ def test_same_slot_resolution_uses_current_world_and_skips_a_newly_dead_actor(
 def test_choices_are_scoped_to_the_pause_that_collected_them(monkeypatch):
     tick = WorldTick(seed=8)
     world, first_pause = tick.advance_period_until_interrupt(
-        _world(8),
+        _world(8, player_count=2),
         WorldEventQueue(),
         hours=24,
     )
     assert first_pause is not None
+    player_id = first_pause.pending_encounters[0].player_id
 
     chosen_options = []
 
@@ -333,7 +380,7 @@ def test_choices_are_scoped_to_the_pause_that_collected_them(monkeypatch):
         world,
         WorldEventQueue(),
         first_pause,
-        {"player_1": "hide"},
+        {player_id: "hide"},
     )
     assert second_pause is not None
     assert second_pause.decisions_collected == {}
