@@ -10,6 +10,7 @@ from encounter_resolution import (
     apply_pending_encounter,
     get_available_tactical_options,
     get_default_tactical_option_id,
+    preview_tactical_options,
     resolve_pending_encounter,
 )
 from tactical_options import TacticalOption, TacticalOptionsContent, load_tactical_options
@@ -584,3 +585,50 @@ def test_tactical_options_have_situational_tradeoffs_against_hold():
     assert all(best_counts[option_id] > 0 for option_id in best_counts)
     assert all(beats_hold.values())
     assert all(loses_to_hold.values())
+
+
+def test_preview_matches_resolution_modifiers_and_is_player_scoped():
+    world = _world()
+    world["players"][0]["entities"] = {
+        "companions": [{"id": "companion-1"}],
+    }
+    world["locations"][0]["dangerLevel"] = 3
+    world["locations"][0]["noise"] = 4
+    previews = preview_tactical_options(_pending(), world)
+    preview_by_id = {item["id"]: item for item in previews}
+    content = load_tactical_options()
+
+    for option in content.options:
+        if option.id not in preview_by_id:
+            continue
+        outcome, reason = resolve_pending_encounter(
+            _pending(),
+            world,
+            chosen_option=option.id,
+        )
+        assert reason is None and outcome is not None
+        modifier_total = sum(
+            item["delta"]
+            for item in outcome.modifiers
+            if item["source"] == f"tactic:{option.id}"
+        )
+        if modifier_total <= content.preview_thresholds["helps_at_or_below"]:
+            expected_effect = "helps"
+        elif modifier_total >= content.preview_thresholds["hurts_at_or_above"]:
+            expected_effect = "hurts"
+        else:
+            expected_effect = "neutral"
+        assert preview_by_id[option.id]["effect"] == expected_effect
+        assert len(preview_by_id[option.id]["reasons"]) <= 2
+        assert all(isinstance(reason, str) for reason in preview_by_id[option.id]["reasons"])
+
+    world["players"].append({
+        "id": "player_2",
+        "health": 1,
+        "stamina": 0,
+        "hunger": 100,
+        "location": "other-location",
+        "inventory": ["private-item"],
+    })
+    assert preview_tactical_options(_pending(), world) == previews
+    assert "private-item" not in repr(previews)

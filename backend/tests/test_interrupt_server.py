@@ -1,0 +1,281 @@
+import asyncio
+import copy
+
+import main
+from game_data import fresh_room_state
+from world_tick import PausedRun, PendingEncounter
+
+
+class FakeWebSocket:
+    def __init__(self):
+        self.messages = []
+
+    async def send_json(self, payload):
+        self.messages.append(copy.deepcopy(payload))
+
+
+def _pending(room, slot=1):
+    world = room["world_state"]
+    location = world["players"][slot - 1]["location"]
+    return PendingEncounter(
+        player_id=f"player_{slot}",
+        action_id=f"interrupt-{slot}",
+        action_type="search",
+        target=location,
+        parameters={},
+        day=world["currentDay"],
+        time="05:00",
+        seed=world["seed"],
+        plan_quality=0.0,
+        encounter_step="encounter",
+        step_index=0,
+        roll_log=[{"name": "encounter", "kind": "encounter", "triggered": True}],
+        is_ambient=False,
+        outcome_tier="success",
+        record_index=slot - 1,
+    )
+
+
+def _paused(room, slots=(1,), *, run_id="run-1", version=1):
+    pending = [_pending(room, slot) for slot in slots]
+    return PausedRun(
+        run_id=run_id,
+        day=room["world_state"]["currentDay"],
+        slot="dawn",
+        resume_cursor="day",
+        pending_encounters=pending,
+        period_days=1,
+        remaining_days=1,
+        days_resolved=0,
+        decisions_collected={},
+        version=version,
+        per_day_results=[],
+        current_day_results=[],
+        current_slot_results=[
+            {
+                "day": item.day,
+                "slot": "dawn",
+                "slotTime": item.time,
+                "playerId": item.player_id,
+                "actionId": item.action_id,
+                "actionType": item.action_type,
+                "outcomeTier": "success",
+                "rollLog": item.roll_log,
+                "interruptStep": item.encounter_step,
+                "encounterOccurred": True,
+                "encounterOutcome": None,
+                "injuries": 0,
+            }
+            for item in pending
+        ],
+        period_summary_inputs=[],
+        queued_events=[],
+        prior_active_events=[],
+        prior_internal_events=[],
+        daily_state_hashes=[],
+        seed=room["world_state"]["seed"],
+    )
+
+
+def _room(slots=(1,)):
+    room = fresh_room_state(seed=1729)
+    paused = _paused(room, slots)
+    room["pausedRun"] = paused.to_dict()
+    room["interruptChoices"] = {}
+    room["interruptDeadline"] = "2030-01-01T00:01:00+00:00"
+    room["world_state"]["players"][0]["location"] = room["world_state"]["locations"][0]["id"]
+    return room
+
+
+def test_prompt_is_player_scoped_and_reconnect_state_contains_own_prompt():
+    room = _room()
+    room["players"]["2"]["log"].append({"role": "system", "text": "PRIVATE_PLAYER_TWO"})
+    prompt = main._build_interrupt_prompt(room, 1)
+
+    assert prompt is not None
+    assert prompt["runId"] == "run-1"
+    assert prompt["version"] == 1
+    assert prompt["sceneSummary"].startswith("An encounter interrupted your")
+    assert prompt["options"]
+    assert all("preview" in option for option in prompt["options"])
+    assert "PRIVATE_PLAYER_TWO" not in repr(prompt)
+    client_one = main.build_client_state(room, 1)
+    client_two = main.build_client_state(room, 2)
+    assert client_one["pendingInterrupt"]["runId"] == "run-1"
+    assert "pendingInterrupt" not in client_two
+    assert "pausedRun" not in client_one
+    assert "interruptChoices" not in client_one
+
+
+def test_invalid_and_stale_interrupt_choices_leave_defaults_unchanged(monkeypatch):
+    room = _room()
+    socket = FakeWebSocket()
+    monkeypatch.setattr(main.manager, "slot_for", lambda _room, _socket: 1)
+    monkeypatch.setattr(main, "get_room", lambda _code: room)
+    monkeypatch.setattr(main, "save_room", lambda _code, _state: asyncio.sleep(0))
+
+    async def run():
+        await main.handle_interrupt_choice(
+            "TEST1",
+            socket,
+            {"runId": "run-1", "version": 1, "optionId": "teleport"},
+        )
+        assert room["interruptChoices"] == {}
+        assert socket.messages[-1]["type"] == "error"
+        assert "unchanged" in socket.messages[-1]["message"]
+
+        await main.handle_interrupt_choice(
+            "TEST1",
+            socket,
+            {"runId": "run-1", "version": 99, "optionId": "hold"},
+        )
+    asyncio.run(run())
+    assert room["interruptChoices"] == {}
+
+
+def test_fake_websocket_pause_choose_resume_duplicate_and_multi_player(monkeypatch):
+    room = _room(slots=(1, 2))
+    sockets = {1: FakeWebSocket(), 2: FakeWebSocket()}
+    broadcasts = []
+    resume_choices = []
+
+    class FakeTick:
+        def __init__(self, seed):
+            self.seed = seed
+            self.last_period_outcome = {}
+            self.last_policy_day_outcomes = []
+
+        def advance_period_until_interrupt(self, world, queue, **_kwargs):
+            return world, _paused(room, slots=(1, 2))
+
+        def resume_period(self, world, _queue, _paused_run, choices, **_kwargs):
+            resume_choices.append(copy.deepcopy(choices))
+            return world, None
+
+    async def fake_save(_code, _state):
+        return None
+
+    async def fake_broadcast(_code, payload):
+        broadcasts.append(copy.deepcopy(payload))
+
+    async def fake_narrate(*_args):
+        return None
+
+    async def fake_maybe_start(_code):
+        return None
+
+    monkeypatch.setattr(main, "WorldTick", FakeTick)
+    monkeypatch.setattr(main, "_seed_from_code", lambda _code: room["world_state"]["seed"])
+    monkeypatch.setattr(main, "get_room", lambda _code: room)
+    monkeypatch.setattr(main, "save_room", fake_save)
+    monkeypatch.setattr(main, "_schedule_interrupt_timeout", lambda *_args: None)
+    monkeypatch.setattr(main, "_narrate_resolved_encounters", fake_narrate)
+    monkeypatch.setattr(main, "_maybe_start_round", fake_maybe_start)
+    monkeypatch.setattr(main.manager, "broadcast", fake_broadcast)
+    monkeypatch.setattr(
+        main.manager,
+        "connection_for_slot",
+        lambda _code, slot: sockets.get(slot),
+    )
+    monkeypatch.setattr(
+        main.manager,
+        "slot_for",
+        lambda _code, socket: 1 if socket is sockets[1] else 2,
+    )
+
+    async def run():
+        completed = await main._advance_policy_period("TEST1")
+        assert completed is False
+        assert room["pausedRun"]["runId"] == "run-1"
+        assert broadcasts[0]["type"] == "world_paused"
+        assert broadcasts[0]["whoIsDeciding"] == [1, 2]
+        assert any(message["type"] == "decision_prompt" for message in sockets[1].messages)
+        assert any(message["type"] == "decision_prompt" for message in sockets[2].messages)
+
+        await main.handle_interrupt_choice(
+            "TEST1",
+            sockets[1],
+            {"runId": "run-1", "version": 1, "optionId": "hold"},
+        )
+        await asyncio.sleep(0)
+        assert room["interruptChoices"] == {"1": "hold"}
+        assert resume_choices == []
+
+        await main.handle_interrupt_choice(
+            "TEST1",
+            sockets[1],
+            {"runId": "run-1", "version": 1, "optionId": "hide"},
+        )
+        assert room["interruptChoices"] == {"1": "hold"}
+
+        await main.handle_interrupt_choice(
+            "TEST1",
+            sockets[2],
+            {"runId": "stale-run", "version": 1, "optionId": "hold"},
+        )
+        assert room["interruptChoices"] == {"1": "hold"}
+
+        await main.handle_interrupt_choice(
+            "TEST1",
+            sockets[2],
+            {"runId": "run-1", "version": 1, "optionId": "hold"},
+        )
+        await asyncio.sleep(0.05)
+    asyncio.run(run())
+
+    assert resume_choices == [{"player_1": "hold", "player_2": "hold"}]
+    assert "pausedRun" not in room
+    assert room["roundNumber"] == 2
+    assert any(message["type"] == "round_complete" for message in broadcasts)
+
+
+def test_timeout_resume_supplies_default_for_disconnected_player(monkeypatch):
+    room = _room()
+    observed_choices = []
+
+    class FakeTick:
+        def __init__(self, seed):
+            self.last_period_outcome = {}
+            self.last_policy_day_outcomes = []
+
+        def resume_period(self, world, _queue, _paused_run, choices, **_kwargs):
+            observed_choices.append(copy.deepcopy(choices))
+            return world, None
+
+    async def no_op(*_args):
+        return None
+
+    monkeypatch.setattr(main, "WorldTick", FakeTick)
+    monkeypatch.setattr(main, "get_room", lambda _code: room)
+    monkeypatch.setattr(main, "save_room", no_op)
+    monkeypatch.setattr(main, "_seed_from_code", lambda _code: room["world_state"]["seed"])
+    monkeypatch.setattr(main, "_narrate_resolved_encounters", no_op)
+    monkeypatch.setattr(main, "_complete_round", no_op)
+    monkeypatch.setattr(main, "_maybe_start_round", no_op)
+
+    asyncio.run(main._resume_paused_period("TEST1", "run-1", 1, timed_out=True))
+
+    assert observed_choices == [{"player_1": "hold"}]
+    assert "pausedRun" not in room
+
+
+def test_startup_recovery_reschedules_saved_paused_run(monkeypatch):
+    room = _room()
+    scheduled = []
+    saved = []
+    monkeypatch.setattr(main, "list_rooms", lambda: [("TEST1", room)])
+    monkeypatch.setattr(
+        main,
+        "_schedule_interrupt_timeout",
+        lambda code, paused, deadline: scheduled.append((code, paused, deadline)),
+    )
+
+    async def fake_save(code, state):
+        saved.append((code, copy.deepcopy(state)))
+
+    monkeypatch.setattr(main, "save_room", fake_save)
+
+    asyncio.run(main.recover_paused_period_timers())
+
+    assert scheduled == [("TEST1", room["pausedRun"], room["interruptDeadline"])]
+    assert not saved

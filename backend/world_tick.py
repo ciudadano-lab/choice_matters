@@ -268,6 +268,7 @@ class WorldTick:
         self.last_period_outcome: dict[str, Any] = {}
         self.last_policy_day_outcomes: list[dict[str, Any]] = []
         self.last_period_state_hashes: list[str] = []
+        self.last_resolved_encounters: list[dict[str, Any]] = []
         self.settlement_tick = SettlementTick(seed)
 
     @staticmethod
@@ -392,6 +393,7 @@ class WorldTick:
             "slot": slot_name,
             "slotTime": slot_time,
             "playerId": player_id,
+            "actionId": result.actionId,
             "actionType": result.actionType,
             "outcomeTier": result.outcomeTier,
             "rollLog": [
@@ -496,6 +498,7 @@ class WorldTick:
         paused_run: PausedRun | None = None,
         choices: dict[str, Any] | None = None,
     ) -> tuple[WorldState, PausedRun | None]:
+        self.last_resolved_encounters = []
         world = WorldState.from_dict(
             copy.deepcopy(
                 world_state.to_dict()
@@ -1015,6 +1018,17 @@ class WorldTick:
             record["encounterOutcome"] = outcome_record
             record["chosenOption"] = choice
             record["injuries"] += int(outcome.status_effect is not None)
+            self.last_resolved_encounters.append({
+                "playerId": item.player_id,
+                "actionId": item.action_id,
+                "actionType": item.action_type,
+                "day": item.day,
+                "time": item.time,
+                "isAmbient": item.is_ambient,
+                "outcomeTier": item.outcome_tier,
+                "chosenOption": choice,
+                "encounterOutcome": copy.deepcopy(outcome_record),
+            })
             event = {
                 "type": "encounter_resolution",
                 "day": item.day,

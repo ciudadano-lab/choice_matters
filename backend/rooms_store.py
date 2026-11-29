@@ -94,6 +94,15 @@ def get_room(code: str) -> dict | None:
         return normalize_room_state(json.loads(row[0])) if row else None
 
 
+def list_rooms() -> list[tuple[str, dict]]:
+    with get_conn() as conn:
+        rows = conn.execute("SELECT code, state FROM rooms ORDER BY code").fetchall()
+    return [
+        (code, normalize_room_state(json.loads(serialized_state)))
+        for code, serialized_state in rows
+    ]
+
+
 def _save_room_sync(code: str, state: dict) -> None:
     normalized_state = normalize_room_state(state)
     with get_conn() as conn:

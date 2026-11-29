@@ -12,7 +12,11 @@ from typing import Any
 
 from probability_config import PLAN_MODIFIER_CAP, clamp_player_stat
 from probability_engine import roll_value
-from tactical_options import TacticalOption, load_tactical_options
+from tactical_options import (
+    TacticalModifier,
+    TacticalOption,
+    load_tactical_options,
+)
 
 
 _OUTCOME_ORDER = ("evaded", "close_call", "hurt", "serious")
@@ -200,6 +204,28 @@ def _modifier_value(
     return units * float(modifier["per_unit"])
 
 
+def _tactical_modifier_effects(
+    option: TacticalOption,
+    player: dict[str, Any],
+    location: dict[str, Any],
+    plan_quality: float,
+    current_time: str,
+) -> list[tuple[TacticalModifier, float]]:
+    return [
+        (
+            modifier,
+            _modifier_value(
+                modifier.model_dump(mode="python"),
+                player,
+                location,
+                plan_quality,
+                current_time,
+            ),
+        )
+        for modifier in option.modifiers
+    ]
+
+
 def _effect_for(
     outcome: str,
     config: dict[str, Any],
@@ -311,15 +337,13 @@ def resolve_encounter(
             "explanation": modifier["explanation"],
         })
     if tactical_option is not None:
-        for modifier in tactical_option.modifiers:
-            modifier_data = modifier.model_dump(mode="python")
-            delta = _modifier_value(
-                modifier_data,
-                player,
-                location,
-                quality,
-                time_str,
-            )
+        for modifier, delta in _tactical_modifier_effects(
+            tactical_option,
+            player,
+            location,
+            quality,
+            time_str,
+        ):
             if delta == 0.0:
                 continue
             total_modifier += delta
@@ -471,6 +495,60 @@ def get_available_tactical_options(
             "costs": option.costs.model_dump(mode="json"),
         })
     return available
+
+
+def preview_tactical_options(
+    pending: dict[str, Any],
+    current_state: Any,
+) -> list[dict[str, Any]]:
+    world = _state_dict(current_state)
+    player = _player_from(world, str(pending.get("playerId", "")))
+    if player is None:
+        return []
+    available_ids = {
+        option["id"]
+        for option in get_available_tactical_options(pending, world)
+    }
+    if not available_ids:
+        return []
+    action = SimpleNamespace(target=str(pending.get("target", "")))
+    location = _location_for(world, player, action)
+    plan_quality = _numeric(pending.get("planQuality"), 0.0)
+    current_time = str(pending.get("time", world.get("currentTime", "00:00")))
+    content = load_tactical_options()
+    thresholds = content.preview_thresholds
+    previews = []
+    for option in content.options:
+        if option.id not in available_ids:
+            continue
+        modifier_effects = _tactical_modifier_effects(
+            option,
+            player,
+            location,
+            plan_quality,
+            current_time,
+        )
+        total = sum(delta for _, delta in modifier_effects)
+        if total <= thresholds["helps_at_or_below"]:
+            effect = "helps"
+        elif total >= thresholds["hurts_at_or_above"]:
+            effect = "hurts"
+        else:
+            effect = "neutral"
+        reasons = [
+            modifier.preview_reason or modifier.explanation
+            for modifier, delta in sorted(
+                modifier_effects,
+                key=lambda item: (-abs(item[1]), item[0].id),
+            )
+            if delta != 0.0
+        ][:2]
+        previews.append({
+            "id": option.id,
+            "effect": effect,
+            "reasons": reasons,
+        })
+    return previews
 
 
 def _has_tactical_item(

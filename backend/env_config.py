@@ -20,6 +20,13 @@ def load_backend_env() -> Path:
 
 load_backend_env()
 
+try:
+    INTERRUPT_TIMEOUT_SECONDS = int(os.environ.get("INTERRUPT_TIMEOUT_SECONDS", "60"))
+except ValueError as error:
+    raise ValueError("INTERRUPT_TIMEOUT_SECONDS must be an integer") from error
+if INTERRUPT_TIMEOUT_SECONDS <= 0:
+    raise ValueError("INTERRUPT_TIMEOUT_SECONDS must be greater than zero")
+
 
 def get_backend_setting(name: str, default: str = "") -> str:
     return os.environ.get(name, default)

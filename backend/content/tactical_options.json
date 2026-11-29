@@ -2,6 +2,10 @@
   "default_option": "hold",
   "max_location_noise": 5,
   "max_location_danger": 5,
+  "preview_thresholds": {
+    "helps_at_or_below": -0.015,
+    "hurts_at_or_above": 0.015
+  },
   "options": [
     {
       "id": "investigate",
@@ -23,27 +27,31 @@
         {
           "id": "careful_observation",
           "delta": -0.01,
-          "explanation": "A quick assessment helps avoid the worst of the encounter."
+          "explanation": "A quick assessment helps avoid the worst of the encounter.",
+          "preview_reason": "a quick assessment helps"
         },
         {
           "id": "observation_plan_quality",
           "input": "plan_quality",
           "per_unit": -0.03,
-          "explanation": "A stronger plan makes careful observation more useful."
+          "explanation": "A stronger plan makes careful observation more useful.",
+          "preview_reason": "your plan is well prepared"
         },
         {
           "id": "observation_location_danger",
           "input": "location.dangerLevel",
           "per_unit": 0.012,
           "max_units": 5,
-          "explanation": "Observing in dangerous places leaves less room to react."
+          "explanation": "Observing in dangerous places leaves less room to react.",
+          "preview_reason": "the area is dangerous"
         },
         {
           "id": "observation_location_noise",
           "input": "location.noise",
           "per_unit": 0.012,
           "max_units": 5,
-          "explanation": "Noise makes it harder to gather useful details."
+          "explanation": "Noise makes it harder to gather useful details.",
+          "preview_reason": "the area is noisy"
         }
       ],
       "follow_up_effects": [
@@ -79,14 +87,16 @@
         {
           "id": "stay_hidden",
           "delta": -0.045,
-          "explanation": "Staying out of sight makes a safer outcome more likely."
+          "explanation": "Staying out of sight makes a safer outcome more likely.",
+          "preview_reason": "keeping out of sight"
         },
         {
           "id": "hide_location_noise",
           "input": "location.noise",
           "per_unit": 0.025,
           "max_units": 5,
-          "explanation": "It is harder to stay concealed in a noisy location."
+          "explanation": "It is harder to stay concealed in a noisy location.",
+          "preview_reason": "the area is noisy"
         },
         {
           "id": "hide_at_night",
@@ -94,7 +104,8 @@
           "condition": "gte",
           "threshold": 20,
           "delta": -0.02,
-          "explanation": "Darkness makes hiding more effective."
+          "explanation": "Darkness makes hiding more effective.",
+          "preview_reason": "it is dark"
         },
         {
           "id": "hide_before_day",
@@ -102,7 +113,8 @@
           "condition": "lte",
           "threshold": 7,
           "delta": -0.02,
-          "explanation": "Darkness makes hiding more effective."
+          "explanation": "Darkness makes hiding more effective.",
+          "preview_reason": "it is dark"
         }
       ],
       "follow_up_effects": [
@@ -146,20 +158,23 @@
         {
           "id": "ambush",
           "delta": 0.02,
-          "explanation": "A prepared first move helps limit the danger."
+          "explanation": "A prepared first move helps limit the danger.",
+          "preview_reason": "an ambush has an upfront risk"
         },
         {
           "id": "ambush_plan_quality",
           "input": "plan_quality",
           "per_unit": -0.1,
-          "explanation": "A well-prepared ambush is more likely to succeed."
+          "explanation": "A well-prepared ambush is more likely to succeed.",
+          "preview_reason": "your plan is well prepared"
         },
         {
           "id": "ambush_noise",
           "input": "location.noise",
           "per_unit": 0.01,
           "max_units": 5,
-          "explanation": "Noise can give away an ambush."
+          "explanation": "Noise can give away an ambush.",
+          "preview_reason": "the area is noisy"
         },
         {
           "id": "ambush_low_health",
@@ -167,7 +182,8 @@
           "condition": "lte",
           "threshold": 40,
           "delta": 0.04,
-          "explanation": "A weakened ambusher is more likely to be hurt."
+          "explanation": "A weakened ambusher is more likely to be hurt.",
+          "preview_reason": "your health is low"
         }
       ],
       "follow_up_effects": [
@@ -225,21 +241,24 @@
         {
           "id": "take_cover",
           "delta": 0.02,
-          "explanation": "Temporary cover reduces the chance of a serious injury."
+          "explanation": "Temporary cover reduces the chance of a serious injury.",
+          "preview_reason": "building cover takes time"
         },
         {
           "id": "barricade_companions",
           "input": "player.companion_count",
           "per_unit": -0.02,
           "max_units": 3,
-          "explanation": "Companions make it easier to build and use cover."
+          "explanation": "Companions make it easier to build and use cover.",
+          "preview_reason": "companions can help build cover"
         },
         {
           "id": "barricade_danger",
           "input": "location.dangerLevel",
           "per_unit": -0.005,
           "max_units": 5,
-          "explanation": "Cover is most useful where danger is high."
+          "explanation": "Cover is most useful where danger is high.",
+          "preview_reason": "the area is dangerous"
         }
       ],
       "follow_up_effects": [
@@ -278,21 +297,24 @@
         {
           "id": "escape",
           "delta": 0.025,
-          "explanation": "Moving quickly helps avoid the worst consequences."
+          "explanation": "Moving quickly helps avoid the worst consequences.",
+          "preview_reason": "a quick escape is risky"
         },
         {
           "id": "escape_location_danger",
           "input": "location.dangerLevel",
           "per_unit": -0.025,
           "max_units": 5,
-          "explanation": "Escaping is more valuable when danger is high."
+          "explanation": "Escaping is more valuable when danger is high.",
+          "preview_reason": "the area is dangerous"
         },
         {
           "id": "escape_location_noise",
           "input": "location.noise",
           "per_unit": 0.01,
           "max_units": 5,
-          "explanation": "Noise makes a hurried escape more hazardous."
+          "explanation": "Noise makes a hurried escape more hazardous.",
+          "preview_reason": "the area is noisy"
         }
       ],
       "follow_up_effects": [
@@ -330,20 +352,23 @@
         {
           "id": "direct_fight",
           "delta": 0.02,
-          "explanation": "A direct confrontation increases the chance of being hurt."
+          "explanation": "A direct confrontation increases the chance of being hurt.",
+          "preview_reason": "a direct fight is risky"
         },
         {
           "id": "fight_plan_quality",
           "input": "plan_quality",
           "per_unit": -0.025,
-          "explanation": "A stronger plan makes a direct fight safer."
+          "explanation": "A stronger plan makes a direct fight safer.",
+          "preview_reason": "your plan is well prepared"
         },
         {
           "id": "fight_companions",
           "input": "player.companion_count",
           "per_unit": -0.015,
           "max_units": 3,
-          "explanation": "Companions can support one another in a fight."
+          "explanation": "Companions can support one another in a fight.",
+          "preview_reason": "companions can support you"
         },
         {
           "id": "fight_low_health",
@@ -351,7 +376,8 @@
           "condition": "lte",
           "threshold": 40,
           "delta": 0.04,
-          "explanation": "Low health makes a direct fight more dangerous."
+          "explanation": "Low health makes a direct fight more dangerous.",
+          "preview_reason": "your health is low"
         },
         {
           "id": "fight_high_health",
@@ -359,7 +385,8 @@
           "condition": "gte",
           "threshold": 80,
           "delta": -0.015,
-          "explanation": "Good health helps withstand a direct fight."
+          "explanation": "Good health helps withstand a direct fight.",
+          "preview_reason": "your health is good"
         }
       ],
       "follow_up_effects": [
@@ -410,7 +437,8 @@
         {
           "id": "steady_breath",
           "delta": 0.015,
-          "explanation": "Eating helps maintain composure under pressure."
+          "explanation": "Eating helps maintain composure under pressure.",
+          "preview_reason": "using food during an encounter"
         },
         {
           "id": "eat_when_hungry",
@@ -418,7 +446,8 @@
           "condition": "gte",
           "threshold": 70,
           "delta": -0.035,
-          "explanation": "Food is more useful when hunger is high."
+          "explanation": "Food is more useful when hunger is high.",
+          "preview_reason": "you are very hungry"
         },
         {
           "id": "eat_when_not_hungry",
@@ -426,7 +455,8 @@
           "condition": "lte",
           "threshold": 30,
           "delta": 0.015,
-          "explanation": "Using scarce food is less worthwhile when hunger is low."
+          "explanation": "Using scarce food is less worthwhile when hunger is low.",
+          "preview_reason": "you are not very hungry"
         },
         {
           "id": "eat_low_health",
@@ -434,7 +464,8 @@
           "condition": "lte",
           "threshold": 40,
           "delta": -0.04,
-          "explanation": "Food can help a weakened survivor stay steady."
+          "explanation": "Food can help a weakened survivor stay steady.",
+          "preview_reason": "your health is low"
         },
         {
           "id": "eat_high_health",
@@ -442,7 +473,8 @@
           "condition": "gte",
           "threshold": 80,
           "delta": 0.025,
-          "explanation": "Food is less urgent when health is good."
+          "explanation": "Food is less urgent when health is good.",
+          "preview_reason": "your health is good"
         }
       ],
       "follow_up_effects": [

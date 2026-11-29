@@ -42,6 +42,7 @@ class TacticalModifier(StrictModel):
     threshold: float | None = None
     delta: float | None = None
     explanation: str
+    preview_reason: str | None = None
 
     @field_validator("input")
     @classmethod
@@ -128,6 +129,7 @@ class TacticalOptionsContent(StrictModel):
     default_option: str
     max_location_noise: StrictInt = Field(gt=0)
     max_location_danger: StrictInt = Field(gt=0)
+    preview_thresholds: dict[str, float]
     options: tuple[TacticalOption, ...]
 
     @model_validator(mode="after")
@@ -141,6 +143,18 @@ class TacticalOptionsContent(StrictModel):
             raise ValueError("default_option must name a live tactical option")
         if default.requirements != TacticalRequirements() or default.costs != TacticalCosts():
             raise ValueError("default tactical option must be available without cost")
+        if set(self.preview_thresholds) != {
+            "helps_at_or_below",
+            "hurts_at_or_above",
+        }:
+            raise ValueError("preview_thresholds must define helps and hurts bounds")
+        if (
+            self.preview_thresholds["helps_at_or_below"] >= 0
+            or self.preview_thresholds["hurts_at_or_above"] <= 0
+            or self.preview_thresholds["helps_at_or_below"]
+            >= self.preview_thresholds["hurts_at_or_above"]
+        ):
+            raise ValueError("preview thresholds must straddle zero")
         return self
 
 
