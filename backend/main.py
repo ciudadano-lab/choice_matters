@@ -66,7 +66,15 @@ MAX_STRIPPED_CLAIM_LENGTH = 240
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     await recover_paused_period_timers()
-    yield
+    recovery_task = asyncio.create_task(_paused_period_timer_recovery_loop())
+    try:
+        yield
+    finally:
+        recovery_task.cancel()
+        try:
+            await recovery_task
+        except asyncio.CancelledError:
+            pass
 
 
 app = FastAPI(title="Zombie Sandbox Online", lifespan=lifespan)
@@ -151,21 +159,32 @@ init_db()
 
 
 async def recover_paused_period_timers() -> None:
-    for room_code, state in list_rooms():
-        paused = state.get("pausedRun")
-        if not isinstance(paused, dict):
-            continue
-        deadline = state.get("interruptDeadline")
-        try:
-            if not isinstance(deadline, str):
-                raise ValueError("missing interrupt deadline")
-            _interrupt_seconds_until(deadline)
-        except ValueError:
-            deadline = _new_interrupt_deadline()
-            state["interruptDeadline"] = deadline
-            async with get_room_lock(room_code):
+    for room_code, _ in list_rooms():
+        async with get_room_lock(room_code):
+            if _has_live_interrupt_timer(room_code):
+                continue
+            state = get_room(room_code)
+            if not isinstance(state, dict):
+                continue
+            paused = state.get("pausedRun")
+            if not isinstance(paused, dict):
+                continue
+            deadline = state.get("interruptDeadline")
+            try:
+                if not isinstance(deadline, str):
+                    raise ValueError("missing interrupt deadline")
+                _interrupt_seconds_until(deadline)
+            except ValueError:
+                deadline = _new_interrupt_deadline()
+                state["interruptDeadline"] = deadline
                 await save_room(room_code, state)
-        _schedule_interrupt_timeout(room_code, paused, deadline)
+            _schedule_interrupt_timeout(room_code, paused, deadline)
+
+
+async def _paused_period_timer_recovery_loop() -> None:
+    while True:
+        await asyncio.sleep(PAUSED_RUN_RECOVERY_INTERVAL_SECONDS)
+        await recover_paused_period_timers()
 
 
 @app.get('/ping', status_code=status.HTTP_200_OK, include_in_schema=False)
@@ -256,9 +275,12 @@ def api_get_room(code: str):
 # resolve one at a time against consistent state.
 _room_locks: dict[str, asyncio.Lock] = {}
 _round_processing: set[str] = set()
+_resume_in_progress: set[str] = set()
 _round_timeout_tasks: dict[str, asyncio.Task] = {}
 _interrupt_timeout_tasks: dict[str, asyncio.Task] = {}
 ROUND_TIMEOUT_SECONDS = 90
+PAUSED_RUN_RECOVERY_INTERVAL_SECONDS = 5
+RESUME_RETRY_DELAY_SECONDS = 0.05
 SURVIVOR_CALLSIGNS = ["Ash", "Beacon", "Cinder", "Drift", "Ember", "Flint", "Harbor", "Morrow", "Rook"]
 
 
@@ -266,6 +288,16 @@ def get_room_lock(room_code: str) -> asyncio.Lock:
     if room_code not in _room_locks:
         _room_locks[room_code] = asyncio.Lock()
     return _room_locks[room_code]
+
+
+def _has_live_interrupt_timer(room_code: str) -> bool:
+    task = _interrupt_timeout_tasks.get(room_code)
+    if task is None:
+        return False
+    if task.done():
+        _interrupt_timeout_tasks.pop(room_code, None)
+        return False
+    return True
 
 
 def _option_cost_labels(costs: dict[str, Any]) -> list[str]:
@@ -341,6 +373,8 @@ def _build_interrupt_prompt(state: dict[str, Any], slot: int) -> dict[str, Any] 
         })
     action_type = str(first_pending.get("actionType", "action")).replace("_", " ")
     scene_summary = f"An encounter interrupted your {action_type}."
+    choices = state.get("interruptChoices", {})
+    chosen_option = choices.get(str(slot)) if isinstance(choices, dict) else None
     return {
         "runId": paused.get("runId"),
         "version": int(paused.get("version", 1)),
@@ -349,6 +383,8 @@ def _build_interrupt_prompt(state: dict[str, Any], slot: int) -> dict[str, Any] 
         "sceneSummary": scene_summary,
         "deadline": state.get("interruptDeadline"),
         "options": options,
+        "alreadyChosen": isinstance(chosen_option, str),
+        "optionId": chosen_option if isinstance(chosen_option, str) else None,
     }
 
 
@@ -1349,7 +1385,7 @@ async def handle_chat(room_code: str, websocket: WebSocket, msg: dict):
 
 async def _maybe_start_round(room_code: str) -> None:
     async with get_room_lock(room_code):
-        if room_code in _round_processing:
+        if room_code in _round_processing or room_code in _resume_in_progress:
             return
         state = get_room(room_code)
         if state is None or isinstance(state.get("pausedRun"), dict):
@@ -1486,14 +1522,18 @@ async def _interrupt_timeout(
     version: int,
     deadline: str,
 ) -> None:
-    delay = _interrupt_seconds_until(deadline)
-    await asyncio.sleep(delay)
-    await _resume_paused_period(
-        room_code,
-        run_id,
-        version,
-        timed_out=True,
-    )
+    try:
+        delay = _interrupt_seconds_until(deadline)
+        await asyncio.sleep(delay)
+        await _resume_paused_period(
+            room_code,
+            run_id,
+            version,
+            timed_out=True,
+        )
+    finally:
+        if _interrupt_timeout_tasks.get(room_code) is asyncio.current_task():
+            _interrupt_timeout_tasks.pop(room_code, None)
 
 
 async def _announce_paused_run(room_code: str, state: dict[str, Any]) -> None:
@@ -1555,6 +1595,7 @@ async def _advance_policy_period(room_code: str) -> bool:
         )
         _save_period_progress(state, world_state, tick, queue)
         if paused is not None:
+            paused.queued_events.clear()
             paused_state = paused.to_dict()
             state["pausedRun"] = paused_state
             state["interruptChoices"] = {}
@@ -1594,7 +1635,7 @@ async def handle_interrupt_choice(
     version = msg.get("version")
     option_id = msg.get("optionId")
     should_resume = False
-    timeout_task = None
+    chosen_prompt = None
     async with get_room_lock(room_code):
         state = get_room(room_code)
         paused = state.get("pausedRun") if isinstance(state, dict) else None
@@ -1642,14 +1683,13 @@ async def handle_interrupt_choice(
             })
             return
         choices[slot_key] = option_id
+        chosen_prompt = _build_interrupt_prompt(state, slot)
         should_resume = _interrupted_slots(paused).issubset(
             {int(key) for key in choices}
         )
         await save_room(room_code, state)
-        if should_resume:
-            timeout_task = _interrupt_timeout_tasks.pop(room_code, None)
-    if timeout_task is not None and timeout_task is not asyncio.current_task():
-        timeout_task.cancel()
+    if chosen_prompt is not None:
+        await websocket.send_json({"type": "decision_prompt", **chosen_prompt})
     if should_resume:
         asyncio.create_task(
             _resume_paused_period(
@@ -1789,71 +1829,86 @@ async def _resume_paused_period(
 ) -> None:
     next_paused_state = None
     before_state = None
+    after_state = None
     resolved_pending: list[dict[str, Any]] = []
     records: list[dict[str, Any]] = []
-    async with get_room_lock(room_code):
-        state = get_room(room_code)
-        paused_data = state.get("pausedRun") if isinstance(state, dict) else None
-        if (
-            not isinstance(paused_data, dict)
-            or paused_data.get("runId") != run_id
-            or paused_data.get("version") != version
-            or room_code in _round_processing
-        ):
-            return
-        _round_processing.add(room_code)
-        timeout_task = _interrupt_timeout_tasks.pop(room_code, None)
-        if timeout_task is not None and timeout_task is not asyncio.current_task():
-            timeout_task.cancel()
-        try:
-            before_state = copy.deepcopy(state)
-            resolved_pending = copy.deepcopy(paused_data.get("pendingEncounters", []))
-            submitted_choices = state.get("interruptChoices", {})
-            if not isinstance(submitted_choices, dict):
-                submitted_choices = {}
-            choices = {
-                f"player_{slot}": option_id
-                for slot, option_id in submitted_choices.items()
-            }
-            if timed_out:
-                for slot in _interrupted_slots(paused_data) - {
-                    int(key) for key in submitted_choices
-                }:
-                    choices[f"player_{slot}"] = get_default_tactical_option_id()
-            tick = WorldTick(seed=_seed_from_code(room_code))
-            queue = WorldEventQueue()
-            world_state, paused = tick.resume_period(
-                WorldState.from_room_state(state),
-                queue,
-                PausedRun.from_dict(paused_data),
-                choices,
-                room_state=state,
-            )
-            _save_period_progress(state, world_state, tick, queue)
-            records = copy.deepcopy(
-                getattr(tick, "last_resolved_encounters", tick.last_policy_day_outcomes)
-            )
-            if paused is not None:
-                next_paused_state = paused.to_dict()
-                state["pausedRun"] = next_paused_state
-                state["interruptChoices"] = {}
-                state["interruptDeadline"] = _new_interrupt_deadline()
-                _schedule_interrupt_timeout(
-                    room_code,
-                    next_paused_state,
-                    state["interruptDeadline"],
-                )
-            else:
-                state.pop("pausedRun", None)
-                state.pop("interruptChoices", None)
-                state.pop("interruptDeadline", None)
-            await save_room(room_code, state)
-            after_state = copy.deepcopy(state)
-        except BaseException:
-            _round_processing.discard(room_code)
-            raise
-
+    owns_resume_guard = False
+    owns_round_processing = False
     try:
+        while True:
+            retry = False
+            async with get_room_lock(room_code):
+                state = get_room(room_code)
+                paused_data = state.get("pausedRun") if isinstance(state, dict) else None
+                if (
+                    not isinstance(paused_data, dict)
+                    or paused_data.get("runId") != run_id
+                    or paused_data.get("version") != version
+                ):
+                    return
+                if room_code in _resume_in_progress:
+                    retry = True
+                else:
+                    _resume_in_progress.add(room_code)
+                    owns_resume_guard = True
+                    if room_code not in _round_processing:
+                        _round_processing.add(room_code)
+                        owns_round_processing = True
+                    timeout_task = _interrupt_timeout_tasks.pop(room_code, None)
+                    if timeout_task is not None and timeout_task is not asyncio.current_task():
+                        timeout_task.cancel()
+
+                    before_state = copy.deepcopy(state)
+                    resolved_pending = copy.deepcopy(paused_data.get("pendingEncounters", []))
+                    submitted_choices = state.get("interruptChoices", {})
+                    if not isinstance(submitted_choices, dict):
+                        submitted_choices = {}
+                    choices = {
+                        f"player_{slot}": option_id
+                        for slot, option_id in submitted_choices.items()
+                    }
+                    if timed_out:
+                        for slot in _interrupted_slots(paused_data) - {
+                            int(key) for key in submitted_choices
+                        }:
+                            choices[f"player_{slot}"] = get_default_tactical_option_id()
+                    tick = WorldTick(seed=_seed_from_code(room_code))
+                    queue = WorldEventQueue()
+                    world_state, paused = tick.resume_period(
+                        WorldState.from_room_state(state),
+                        queue,
+                        PausedRun.from_dict(paused_data),
+                        choices,
+                        room_state=state,
+                    )
+                    _save_period_progress(state, world_state, tick, queue)
+                    if paused is not None:
+                        paused.queued_events.clear()
+                    records = copy.deepcopy(
+                        getattr(tick, "last_resolved_encounters", tick.last_policy_day_outcomes)
+                    )
+                    if paused is not None:
+                        next_paused_state = paused.to_dict()
+                        state["pausedRun"] = next_paused_state
+                        state["interruptChoices"] = {}
+                        state["interruptDeadline"] = _new_interrupt_deadline()
+                        _schedule_interrupt_timeout(
+                            room_code,
+                            next_paused_state,
+                            state["interruptDeadline"],
+                        )
+                    else:
+                        state.pop("pausedRun", None)
+                        state.pop("interruptChoices", None)
+                        state.pop("interruptDeadline", None)
+                    await save_room(room_code, state)
+                    after_state = copy.deepcopy(state)
+
+            if retry:
+                await asyncio.sleep(RESUME_RETRY_DELAY_SECONDS)
+                continue
+            break
+
         await _narrate_resolved_encounters(
             room_code,
             before_state,
@@ -1866,8 +1921,11 @@ async def _resume_paused_period(
         else:
             await _complete_round(room_code)
     finally:
-        _round_processing.discard(room_code)
-        await _maybe_start_round(room_code)
+        if owns_resume_guard:
+            _resume_in_progress.discard(room_code)
+            if owns_round_processing:
+                _round_processing.discard(room_code)
+            await _maybe_start_round(room_code)
 
 
 async def handle_decision(room_code: str, websocket: WebSocket, msg: dict):

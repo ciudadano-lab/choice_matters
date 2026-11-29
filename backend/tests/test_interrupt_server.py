@@ -3,7 +3,7 @@ import copy
 
 import main
 from game_data import fresh_room_state
-from world_tick import PausedRun, PendingEncounter
+from world_tick import PausedRun, PendingEncounter, WorldEvent, WorldEventQueue
 
 
 class FakeWebSocket:
@@ -98,6 +98,8 @@ def test_prompt_is_player_scoped_and_reconnect_state_contains_own_prompt():
     assert prompt["sceneSummary"].startswith("An encounter interrupted your")
     assert prompt["options"]
     assert all("preview" in option for option in prompt["options"])
+    assert prompt["alreadyChosen"] is False
+    assert prompt["optionId"] is None
     assert "PRIVATE_PLAYER_TWO" not in repr(prompt)
     client_one = main.build_client_state(room, 1)
     client_two = main.build_client_state(room, 2)
@@ -105,6 +107,18 @@ def test_prompt_is_player_scoped_and_reconnect_state_contains_own_prompt():
     assert "pendingInterrupt" not in client_two
     assert "pausedRun" not in client_one
     assert "interruptChoices" not in client_one
+
+
+def test_prompt_reconnect_includes_locked_choice(monkeypatch):
+    room = _room()
+    room["interruptChoices"] = {"1": "hide"}
+    prompt = main._build_interrupt_prompt(room, 1)
+
+    assert prompt is not None
+    assert prompt["alreadyChosen"] is True
+    assert prompt["optionId"] == "hide"
+    monkeypatch.setattr(main, "get_room", lambda _code: room)
+    assert main.build_client_state(room, 1)["pendingInterrupt"] == prompt
 
 
 def test_invalid_and_stale_interrupt_choices_leave_defaults_unchanged(monkeypatch):
@@ -259,11 +273,123 @@ def test_timeout_resume_supplies_default_for_disconnected_player(monkeypatch):
     assert "pausedRun" not in room
 
 
+def test_last_choice_resumes_during_existing_round_processing(monkeypatch):
+    room = _room(slots=(1, 2))
+    sockets = {1: FakeWebSocket(), 2: FakeWebSocket()}
+    room["interruptChoices"] = {"1": "hold"}
+    resumed = []
+
+    class FakeTick:
+        def __init__(self, seed):
+            self.seed = seed
+            self.last_period_outcome = {}
+            self.last_policy_day_outcomes = []
+
+        def resume_period(self, world, _queue, _paused_run, choices, **_kwargs):
+            resumed.append(copy.deepcopy(choices))
+            return world, None
+
+    async def no_op(*_args):
+        return None
+
+    monkeypatch.setattr(main, "WorldTick", FakeTick)
+    monkeypatch.setattr(main, "get_room", lambda _code: room)
+    monkeypatch.setattr(main, "save_room", no_op)
+    monkeypatch.setattr(main, "_seed_from_code", lambda _code: room["world_state"]["seed"])
+    monkeypatch.setattr(main, "_narrate_resolved_encounters", no_op)
+    monkeypatch.setattr(main, "_complete_round", no_op)
+    monkeypatch.setattr(main, "_maybe_start_round", no_op)
+    monkeypatch.setattr(main.manager, "slot_for", lambda _code, socket: 2)
+    main._round_processing.add("RACE1")
+
+    async def run():
+        timer = asyncio.create_task(asyncio.sleep(60))
+        main._interrupt_timeout_tasks["RACE1"] = timer
+        try:
+            await main.handle_interrupt_choice(
+                "RACE1",
+                sockets[2],
+                {"runId": "run-1", "version": 1, "optionId": "hold"},
+            )
+            assert not timer.cancelled()
+            assert sockets[2].messages[-1]["alreadyChosen"] is True
+            assert sockets[2].messages[-1]["optionId"] == "hold"
+            await asyncio.sleep(0.05)
+            assert resumed == [{"player_1": "hold", "player_2": "hold"}]
+            assert timer.cancelled()
+            assert "RACE1" not in main._resume_in_progress
+            assert "RACE1" in main._round_processing
+        finally:
+            timer.cancel()
+            main._interrupt_timeout_tasks.pop("RACE1", None)
+            main._round_processing.discard("RACE1")
+
+    asyncio.run(run())
+
+
+def test_pause_resume_does_not_duplicate_drained_world_events(monkeypatch):
+    room = _room()
+    event = WorldEvent(day=1, summary="A faction changes course.", event_type="faction")
+
+    class FakeTick:
+        def __init__(self, seed):
+            self.seed = seed
+            self.last_period_outcome = {}
+            self.last_policy_day_outcomes = []
+
+        def advance_period_until_interrupt(self, world, queue, **_kwargs):
+            queue.add(copy.deepcopy(event))
+            paused = _paused(room)
+            paused.queued_events = queue.to_list()
+            return world, paused
+
+        def resume_period(self, world, queue, paused_run, _choices, **_kwargs):
+            queue.replace_events(paused_run.queued_events)
+            return world, None
+
+    async def no_op(*_args):
+        return None
+
+    monkeypatch.setattr(main, "WorldTick", FakeTick)
+    monkeypatch.setattr(main, "get_room", lambda _code: room)
+    monkeypatch.setattr(main, "save_room", no_op)
+    monkeypatch.setattr(main, "_seed_from_code", lambda _code: room["world_state"]["seed"])
+    monkeypatch.setattr(main, "_schedule_interrupt_timeout", lambda *_args: None)
+    monkeypatch.setattr(main, "_announce_paused_run", no_op)
+    monkeypatch.setattr(main, "_narrate_resolved_encounters", no_op)
+    monkeypatch.setattr(main, "_complete_round", no_op)
+    monkeypatch.setattr(main, "_maybe_start_round", no_op)
+
+    straight_room = _room()
+    straight_queue = WorldEventQueue()
+    straight_queue.add(copy.deepcopy(event))
+    main._save_period_progress(
+        straight_room,
+        main.WorldState.from_room_state(straight_room),
+        FakeTick(1729),
+        straight_queue,
+    )
+
+    async def run():
+        assert await main._advance_policy_period("EVENT1") is False
+        assert room["pausedRun"]["queuedEvents"] == []
+        await main._resume_paused_period("EVENT1", "run-1", 1, timed_out=True)
+
+    asyncio.run(run())
+
+    assert room["worldContext"] == straight_room["worldContext"]
+    assert room["worldContext"] == [{
+        "day": 1,
+        "summary": "A faction changes course.",
+    }]
+
+
 def test_startup_recovery_reschedules_saved_paused_run(monkeypatch):
     room = _room()
     scheduled = []
     saved = []
     monkeypatch.setattr(main, "list_rooms", lambda: [("TEST1", room)])
+    monkeypatch.setattr(main, "get_room", lambda _code: room)
     monkeypatch.setattr(
         main,
         "_schedule_interrupt_timeout",
@@ -279,3 +405,20 @@ def test_startup_recovery_reschedules_saved_paused_run(monkeypatch):
 
     assert scheduled == [("TEST1", room["pausedRun"], room["interruptDeadline"])]
     assert not saved
+
+
+def test_timer_recovery_reschedules_paused_run_without_live_timer(monkeypatch):
+    room = _room()
+    scheduled = []
+    monkeypatch.setattr(main, "list_rooms", lambda: [("TEST2", room)])
+    monkeypatch.setattr(main, "get_room", lambda _code: room)
+    monkeypatch.setattr(
+        main,
+        "_schedule_interrupt_timeout",
+        lambda code, paused, deadline: scheduled.append((code, paused, deadline)),
+    )
+    main._interrupt_timeout_tasks.pop("TEST2", None)
+
+    asyncio.run(main.recover_paused_period_timers())
+
+    assert scheduled == [("TEST2", room["pausedRun"], room["interruptDeadline"])]
