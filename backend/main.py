@@ -408,6 +408,20 @@ def _build_interrupt_prompt(state: dict[str, Any], slot: int) -> dict[str, Any] 
 
 def build_client_state(state: dict, recipient_slot: int | None) -> dict:
     client_state = copy.deepcopy(state)
+    paused = state.get("pausedRun")
+    if isinstance(paused, dict):
+        server_time = datetime.now(timezone.utc).isoformat()
+        client_state["worldPause"] = {
+            "runId": paused.get("runId"),
+            "version": int(paused.get("version", 1)),
+            "day": int(paused.get("day", 1)),
+            "slot": paused.get("slot"),
+            "whoIsDeciding": sorted(_interrupted_slots(paused)),
+            "deadline": state.get("interruptDeadline"),
+            "serverTime": server_time,
+        }
+    else:
+        client_state.pop("worldPause", None)
     client_state.pop("pausedRun", None)
     client_state.pop("interruptChoices", None)
     client_state.pop("interruptDeadline", None)
@@ -1559,12 +1573,16 @@ async def _announce_paused_run(room_code: str, state: dict[str, Any]) -> None:
     if not isinstance(paused, dict):
         return
     deadline = state.get("interruptDeadline")
+    server_time = datetime.now(timezone.utc).isoformat()
     await manager.broadcast(room_code, {
         "type": "world_paused",
+        "runId": paused.get("runId"),
+        "version": int(paused.get("version", 1)),
         "day": paused.get("day"),
         "slot": paused.get("slot"),
         "whoIsDeciding": sorted(_interrupted_slots(paused)),
         "deadline": deadline,
+        "serverTime": server_time,
     })
     await broadcast_state(room_code, state)
     for slot in sorted(_interrupted_slots(paused)):

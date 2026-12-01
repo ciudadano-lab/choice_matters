@@ -104,9 +104,19 @@ def test_prompt_is_player_scoped_and_reconnect_state_contains_own_prompt():
     client_one = main.build_client_state(room, 1)
     client_two = main.build_client_state(room, 2)
     assert client_one["pendingInterrupt"]["runId"] == "run-1"
+    for field in ("runId", "version", "day", "slot", "whoIsDeciding", "deadline"):
+        assert client_one["worldPause"][field] == client_two["worldPause"][field]
+    assert client_one["worldPause"]["whoIsDeciding"] == [1]
+    assert client_one["worldPause"]["serverTime"]
+    assert "pendingInterrupt" in client_one
     assert "pendingInterrupt" not in client_two
+    assert set(client_two["worldPause"]) == {
+        "runId", "version", "day", "slot", "whoIsDeciding", "deadline", "serverTime"
+    }
     assert "pausedRun" not in client_one
+    assert "pausedRun" not in client_two
     assert "interruptChoices" not in client_one
+    assert "interruptChoices" not in client_two
 
 
 def test_prompt_reconnect_includes_locked_choice(monkeypatch):
@@ -203,6 +213,7 @@ def test_fake_websocket_pause_choose_resume_duplicate_and_multi_player(monkeypat
         assert room["pausedRun"]["runId"] == "run-1"
         assert broadcasts[0]["type"] == "world_paused"
         assert broadcasts[0]["whoIsDeciding"] == [1, 2]
+        assert broadcasts[0]["serverTime"]
         assert any(message["type"] == "decision_prompt" for message in sockets[1].messages)
         assert any(message["type"] == "decision_prompt" for message in sockets[2].messages)
 
@@ -240,6 +251,7 @@ def test_fake_websocket_pause_choose_resume_duplicate_and_multi_player(monkeypat
     assert resume_choices == [{"player_1": "hold", "player_2": "hold"}]
     assert "pausedRun" not in room
     assert room["roundNumber"] == 2
+    assert "worldPause" not in main.build_client_state(room, 1)
     assert any(message["type"] == "round_complete" for message in broadcasts)
 
 

@@ -158,7 +158,7 @@
     margin-top:6px;
     line-height:1.35;
   }
-  .decision-preview-help{ color:#d9efbd; }
+  .decision-preview-helps{ color:#d9efbd; }
   .decision-preview-neutral{ color:#f0dfbd; }
   .decision-preview-hurts{ color:#ffb7a7; }
   .muted{ color:var(--ink-soft); font-size:0.9rem; }
@@ -342,6 +342,7 @@
         <textarea id="playerInput" placeholder="What do you do? (free text)"></textarea>
         <button id="sendBtn">Set Policy</button>
       </div>
+      <p id="pausedPlanMessage" class="muted" style="display:none;">Plans are unavailable while the world is paused for encounter decisions.</p>
     </div>
 
     <div class="sidebar">
@@ -394,7 +395,7 @@
 </div>
 
 <script>
-const VALID_PLAYERS = [1, 2, 3, 4];
+const VALID_PLAYERS = [1, 2, 3];
 
 const DEFAULT_API_BASE =  "https://zombie-sandbox.onrender.com";
 function getApiBase(){
@@ -412,6 +413,10 @@ let ws = null;
 let mySlot = null;
 let activePlayer = 1;
 let roomState = null;
+let currentPauseIdentity = null;
+let activeWorldPause = null;
+let serverClockOffsetMs = null;
+let interruptErrorMessage = "";
 let saveStatusTimer = null;
 let environmentAssetsByRole = {};
 let environmentAssetsLoaded = false;
@@ -712,6 +717,25 @@ function connectWebSocket(){
   ws.onmessage = (event) => {
     const msg = JSON.parse(event.data);
     if(msg.type === "state"){
+      const currentWorldPause = activeWorldPause || roomState?.worldPause;
+      const incomingWorldPause = msg.state?.worldPause;
+      if(incomingWorldPause && acceptPauseVersion(incomingWorldPause)){
+        activeWorldPause = incomingWorldPause;
+        updateServerClock(incomingWorldPause.serverTime);
+      }else if(incomingWorldPause && currentWorldPause){
+        msg.state.worldPause = currentWorldPause;
+        if(roomState?.pendingInterrupt){
+          msg.state.pendingInterrupt = roomState.pendingInterrupt;
+        }
+      }else if(incomingWorldPause){
+        delete msg.state.worldPause;
+        delete msg.state.pendingInterrupt;
+      }else if(!incomingWorldPause && currentWorldPause){
+        msg.state.worldPause = currentWorldPause;
+        if(roomState?.pendingInterrupt){
+          msg.state.pendingInterrupt = roomState.pendingInterrupt;
+        }
+      }
       roomState = msg.state;
       roundStatusText = "";
       if(mySlot !== null){
@@ -722,16 +746,39 @@ function connectWebSocket(){
         gameApp.style.display = "none";
       }
     }else if(msg.type === "world_paused"){
+      if(!acceptPauseVersion(msg)) return;
+      if(!roomState) roomState = {};
+      activeWorldPause = roomState.worldPause = {
+        runId: msg.runId,
+        version: msg.version,
+        day: msg.day,
+        slot: msg.slot,
+        whoIsDeciding: msg.whoIsDeciding || [],
+        deadline: msg.deadline,
+        serverTime: msg.serverTime,
+      };
+      updateServerClock(msg.serverTime);
       roundStatusText = "The world is paused.";
-      renderWorldPauseBanner(msg);
+      renderWorldPauseBanner(roomState.worldPause);
+      syncPausedControls();
     }else if(msg.type === "decision_prompt"){
+      if(!acceptPauseVersion(msg)) return;
       roomState.pendingInterrupt = msg;
-      renderWorldPauseBanner(msg);
       renderInterruptPanel(msg);
     }else if(msg.type === "world_resumed"){
+      if(currentPauseIdentity && (
+        msg.runId !== currentPauseIdentity.runId
+        || Number(msg.version) < currentPauseIdentity.version
+      )) return;
+      currentPauseIdentity = null;
+      activeWorldPause = null;
+      serverClockOffsetMs = null;
+      delete roomState.worldPause;
       roomState.pendingInterrupt = null;
+      interruptErrorMessage = "";
       roundStatusText = "";
       hideWorldPauseUI();
+      syncPausedControls();
       renderAll();
     }else if(msg.type === "round_status"){
       roomState.pendingDecisions = msg.pendingDecisions || {};
@@ -741,6 +788,13 @@ function connectWebSocket(){
       renderRoundStatus();
     }else if(msg.type === "round_complete"){
       roomState = msg.state || roomState;
+      if(!roomState.worldPause){
+        currentPauseIdentity = null;
+        activeWorldPause = null;
+        serverClockOffsetMs = null;
+        roomState.pendingInterrupt = null;
+        hideWorldPauseUI();
+      }
       roundStatusText = `Period ${msg.roundNumber} complete`;
       renderAll();
       setSendingState(false);
@@ -754,8 +808,13 @@ function connectWebSocket(){
       roomState.chat.push(msg.entry);
       renderChat();
     }else if(msg.type === "error"){
-      alert(msg.message);
       setSendingState(false);
+      if(roomState?.pendingInterrupt && !roomState.pendingInterrupt.alreadyChosen){
+        interruptErrorMessage = msg.message || "That choice could not be submitted.";
+        renderInterruptPanel(roomState.pendingInterrupt);
+      }else{
+        alert(msg.message);
+      }
     }
   };
   ws.onclose = () => {
@@ -1481,11 +1540,29 @@ function renderChat(){
 
 let interruptCountdownTimer = null;
 
+function acceptPauseVersion(pause){
+  if(!pause || typeof pause.runId !== "string") return false;
+  const version = Number(pause.version);
+  if(!Number.isFinite(version)) return false;
+  if(currentPauseIdentity && (
+    pause.runId !== currentPauseIdentity.runId
+    || version < currentPauseIdentity.version
+  )) return false;
+  currentPauseIdentity = {runId: pause.runId, version};
+  return true;
+}
+
+function updateServerClock(serverTime){
+  const parsed = Date.parse(serverTime || "");
+  serverClockOffsetMs = Number.isFinite(parsed) ? parsed - Date.now() : null;
+}
+
 function interruptDeadlineSeconds(deadline){
   if(!deadline) return null;
   const end = Date.parse(deadline);
   if(!Number.isFinite(end)) return null;
-  return Math.max(0, Math.ceil((end - Date.now()) / 1000));
+  const now = Date.now() + (serverClockOffsetMs || 0);
+  return Math.max(0, Math.ceil((end - now) / 1000));
 }
 
 function hideWorldPauseUI(){
@@ -1497,14 +1574,15 @@ function hideWorldPauseUI(){
   }
 }
 
-function renderWorldPauseBanner(msg){
+function renderWorldPauseBanner(worldPause){
   const banner = document.getElementById("worldPauseBanner");
-  if(!banner) return;
-  const who = Array.isArray(msg.whoIsDeciding)
-    ? msg.whoIsDeciding
-    : (roomState?.pendingInterrupt ? [mySlot] : []);
+  if(!banner || !worldPause) return;
+  const who = Array.isArray(worldPause.whoIsDeciding)
+    ? worldPause.whoIsDeciding
+    : [];
   const names = who.map(slot => `Player ${slot}`).join(", ");
-  banner.innerHTML = `<strong>WORLD PAUSED</strong> — deciding: ${escapeHtml(names || "interrupted players")} · <span data-countdown="${escapeHtml(msg.deadline || roomState?.pendingInterrupt?.deadline || "")}"></span>`;
+  const serverClockLabel = serverClockOffsetMs === null ? "client clock" : "server-synced";
+  banner.innerHTML = `<strong>WORLD PAUSED</strong> — deciding: ${escapeHtml(names || "interrupted players")} · <span data-countdown="${escapeHtml(worldPause.deadline || "")}"></span> <small>(${serverClockLabel})</small>`;
   banner.style.display = "block";
   startInterruptCountdown();
 }
@@ -1524,7 +1602,12 @@ function startInterruptCountdown(){
 function renderInterruptPanel(prompt){
   const panel = document.getElementById("decisionPanel");
   if(!panel) return;
-  if(!prompt || prompt.runId !== roomState?.pendingInterrupt?.runId){
+  if(
+    !prompt
+    || !roomState?.worldPause
+    || prompt.runId !== roomState.worldPause.runId
+    || Number(prompt.version) < Number(roomState.worldPause.version)
+  ){
     panel.style.display = "none";
     return;
   }
@@ -1534,6 +1617,7 @@ function renderInterruptPanel(prompt){
     <strong>Encounter decision</strong>
     <p>${escapeHtml(prompt.sceneSummary || "Choose how to respond.")}</p>
     ${locked ? `<p><strong>Locked:</strong> ${escapeHtml(prompt.optionId || "choice")}. Waiting for the other players.</p>` : ""}
+    ${interruptErrorMessage ? `<p class="interrupt-error" role="alert">${escapeHtml(interruptErrorMessage)}</p>` : ""}
     <div class="decision-options">
       ${options.map(option => {
         const preview = option.preview || {effect:"neutral", reasons:[]};
@@ -1555,14 +1639,13 @@ function renderInterruptPanel(prompt){
     panel.querySelectorAll("[data-option-id]").forEach(button => {
       button.addEventListener("click", () => {
         if(!roomState.pendingInterrupt) return;
+        interruptErrorMessage = "";
         ws.send(JSON.stringify({
           type:"interrupt_choice",
           runId: roomState.pendingInterrupt.runId,
           version: roomState.pendingInterrupt.version,
           optionId: button.dataset.optionId,
         }));
-        roomState.pendingInterrupt.alreadyChosen = true;
-        roomState.pendingInterrupt.optionId = button.dataset.optionId;
         renderInterruptPanel(roomState.pendingInterrupt);
       });
     });
@@ -1574,13 +1657,18 @@ function renderAll(){
   renderTabs();
   renderStats();
   renderRoundStatus();
-  const reconnectPrompt = roomState?.pendingInterrupt;
-  if(reconnectPrompt){
-    renderWorldPauseBanner(reconnectPrompt);
-    renderInterruptPanel(reconnectPrompt);
+  if(roomState?.worldPause){
+    updateServerClock(roomState.worldPause.serverTime);
+    renderWorldPauseBanner(roomState.worldPause);
+    if(roomState.pendingInterrupt){
+      renderInterruptPanel(roomState.pendingInterrupt);
+    }else{
+      document.getElementById("decisionPanel").style.display = "none";
+    }
   }else{
     hideWorldPauseUI();
   }
+  syncPausedControls();
   renderStorySummary();
   renderPeriodOutcome();
   renderThreads();
@@ -1694,14 +1782,23 @@ const interactionTargetSelect = document.getElementById("interactionTargetSelect
 let isSending = false;
 let roundStatusText = "";
 
+function syncPausedControls(){
+  const paused = Boolean(roomState?.worldPause);
+  sendBtn.disabled = isSending || paused;
+  inputEl.disabled = isSending || paused;
+  interactionBtn.disabled = isSending || paused;
+  interactionTargetSelect.disabled = isSending || paused;
+  document.getElementById("pausedPlanMessage").style.display = paused ? "block" : "none";
+}
+
 function setSendingState(sending){
   isSending = sending;
-  sendBtn.disabled = sending;
-  inputEl.disabled = sending;
   loadingLine.style.display = sending ? "block" : "none";
+  syncPausedControls();
 }
 
 function sendDecision(targetSlot = null){
+  if(roomState?.worldPause) return;
   if(isSending) return;
   const text = inputEl.value.trim();
   if(!text) return;
