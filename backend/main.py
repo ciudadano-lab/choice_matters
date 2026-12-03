@@ -255,6 +255,14 @@ def roads_asset(filename: str):
         raise HTTPException(404, "Road asset not found")
     return FileResponse(asset_path)
 
+@app.get("/assets/rivers/{filename}", include_in_schema=False)
+def rivers_asset(filename: str):
+    base = (frontend_dir / "assets" / "rivers").resolve()
+    asset_path = (base / filename).resolve()
+    if base not in asset_path.parents or asset_path.suffix.lower() not in {".png", ".webp", ".svg"} or not asset_path.is_file():
+        raise HTTPException(404, "River asset not found")
+    return FileResponse(asset_path)
+
 @app.get("/assets/district/{filename}", include_in_schema=False)
 def district_asset(filename: str):
     base = (frontend_dir / "assets" / "district").resolve()

@@ -199,6 +199,8 @@ def _route(
     seed: int,
     lattice_size: int,
     subdiv: int,
+    river_cells: set[tuple[int, int]] | None = None,
+    river_crossing_cost: float = 0.0,
 ) -> list[Node]:
     serial = count()
     distances: dict[tuple[int, int, int], float] = {}
@@ -229,6 +231,17 @@ def _route(
                 jitter = _edge_jitter(seed, node, neighbor)
                 jitter_cache[edge] = jitter
             step_cost = (0.25 if edge in used_edges else 1.0) + jitter
+            if river_cells:
+                node_cell = (
+                    min(node[0] // subdiv, lattice_size // subdiv - 1),
+                    min(node[1] // subdiv, lattice_size // subdiv - 1),
+                )
+                neighbor_cell = (
+                    min(neighbor[0] // subdiv, lattice_size // subdiv - 1),
+                    min(neighbor[1] // subdiv, lattice_size // subdiv - 1),
+                )
+                if node_cell in river_cells or neighbor_cell in river_cells:
+                    step_cost += river_crossing_cost
             if previous_direction != -1 and previous_direction != direction:
                 step_cost += 0.4
             next_state = (neighbor[0], neighbor[1], direction)
@@ -257,7 +270,12 @@ def _path_edges(path: list[Node]) -> set[Edge]:
     return {_canonical_edge(a, b) for a, b in zip(path, path[1:])}
 
 
-def _node_records(edges: set[Edge]) -> list[dict[str, Any]]:
+def _node_records(
+    edges: set[Edge],
+    river_cells: set[tuple[int, int]] | None = None,
+    subdiv: int = SUBDIV,
+    grid_size: int | None = None,
+) -> list[dict[str, Any]]:
     masks: dict[Node, int] = {}
     for a, b in sorted(edges):
         masks[a] = masks.get(a, 0)
@@ -286,7 +304,15 @@ def _node_records(edges: set[Edge]) -> list[dict[str, Any]]:
         rotation = next(
             turns for turns in range(4) if rotate_mask(BASE_MASKS[tile], turns) == mask
         )
-        nodes.append({"i": i, "j": j, "mask": mask, "tile": tile, "rotation": rotation})
+        record = {"i": i, "j": j, "mask": mask, "tile": tile, "rotation": rotation}
+        if river_cells and grid_size is not None:
+            cell = (
+                min(i // subdiv, grid_size - 1),
+                min(j // subdiv, grid_size - 1),
+            )
+            if cell in river_cells:
+                record["bridge"] = True
+        nodes.append(record)
     return nodes
 
 
@@ -305,6 +331,8 @@ def generate_road_network(
     seed: int,
     grid_size: int,
     subdiv: int = SUBDIV,
+    river_cells: set[tuple[int, int]] | None = None,
+    river_crossing_cost: float = 0.0,
 ) -> dict[str, Any]:
     if grid_size < 1 or subdiv < 1:
         raise ValueError("grid_size and subdiv must be positive")
@@ -333,6 +361,8 @@ def generate_road_network(
                 seed,
                 lattice_size,
                 subdiv,
+                river_cells,
+                river_crossing_cost,
             )
             used_edges.update(_path_edges(path))
             links.append({"from": from_id, "to": to_id, "kind": kind, "path": [[i, j] for i, j in path]})
@@ -350,14 +380,24 @@ def generate_road_network(
     }
 
     _set_connections(locations, links)
-    return {
-        "version": 2,
+    nodes = _node_records(used_edges, river_cells, subdiv, grid_size)
+    network = {
+        "version": 3 if river_cells is not None else 2,
         "subdiv": subdiv,
         "latticeSize": lattice_size,
-        "nodes": _node_records(used_edges),
+        "nodes": nodes,
         "links": links,
         "access": access,
     }
+    if river_cells is not None:
+        network["riverCells"] = [list(cell) for cell in sorted(river_cells)]
+        network["riverCrossingCost"] = river_crossing_cost
+        network["bridges"] = [
+            {"i": node["i"], "j": node["j"]}
+            for node in nodes
+            if node.get("bridge") is True
+        ]
+    return network
 
 
 def _edges_from_nodes(nodes: list[dict[str, Any]]) -> set[Edge]:
@@ -378,6 +418,8 @@ def attach_location(
     seed: int,
     grid_size: int,
     subdiv: int = SUBDIV,
+    river_cells: set[tuple[int, int]] | None = None,
+    river_crossing_cost: float | None = None,
 ) -> dict[str, Any]:
     """Append a south-gate route without replacing existing links or road edges."""
     if grid_size < 1 or subdiv < 1:
@@ -391,8 +433,17 @@ def attach_location(
     _, coordinates = _location_data(all_locations, grid_size)
     if network.get("subdiv", subdiv) != subdiv or network.get("latticeSize", grid_size * subdiv) != grid_size * subdiv:
         raise ValueError("Network lattice settings do not match the requested grid")
-    if network.get("version") != 2:
-        raise ValueError("attach_location requires a version-2 road network")
+    if network.get("version") not in {2, 3}:
+        raise ValueError("attach_location requires a version-2 or version-3 road network")
+
+    if river_cells is None:
+        river_cells = {
+            (cell[0], cell[1])
+            for cell in network.get("riverCells", [])
+            if isinstance(cell, list) and len(cell) == 2
+        }
+    if river_crossing_cost is None:
+        river_crossing_cost = float(network.get("riverCrossingCost", 0.0))
 
     links = network.setdefault("links", [])
     edges = _edges_from_nodes(network.get("nodes", []))
@@ -412,6 +463,8 @@ def attach_location(
             seed,
             lattice_size,
             subdiv,
+            river_cells or None,
+            river_crossing_cost,
         )
         edges.update(_path_edges(path))
         links.append({"from": from_id, "to": to_id, "kind": "tree", "path": [[i, j] for i, j in path]})
@@ -421,9 +474,22 @@ def attach_location(
 
     access = network.setdefault("access", {})
     access[location_id] = {"side": "S", "node": list(_gate(coordinates[location_id], subdiv))}
-    network["version"] = 2
+    network["version"] = 3 if network.get("version") == 3 else 2
     network["subdiv"] = subdiv
     network["latticeSize"] = lattice_size
-    network["nodes"] = _node_records(edges)
+    network["nodes"] = _node_records(
+        edges,
+        river_cells or None,
+        subdiv,
+        grid_size,
+    )
+    if network["version"] == 3:
+        network["riverCells"] = [list(cell) for cell in sorted(river_cells)]
+        network["riverCrossingCost"] = river_crossing_cost
+        network["bridges"] = [
+            {"i": node["i"], "j": node["j"]}
+            for node in network["nodes"]
+            if node.get("bridge") is True
+        ]
     _set_connections(all_locations, links)
     return network

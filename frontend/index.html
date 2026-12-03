@@ -1053,6 +1053,60 @@ function _geographyTypeAt(x, y, geography = []){
   return found || "";
 }
 
+// River layer: stamps the water template along the server-generated river path.
+const RIVER_TEMPLATE_URL = "/assets/rivers/river_water.svg";
+const RIVER_TILE_SIZE = 20;
+const RIVER_WIDTH_SCALE = 1;
+
+function buildRiverLayer(NS, svg, geography, gridSize, cellSize){
+  const rivers = (geography || []).filter(f => f && f.type === "river" && Array.isArray(f.path) && f.path.length >= 2);
+  if(!rivers.length) return null;
+  const toMap = p => ({ x: p.x * cellSize, y: 100 - p.y * cellSize });
+  const hash = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) / 4294967295; };
+  const smooth = pts => {
+    const out = [];
+    for(let i = 0; i < pts.length - 1; i++){
+      const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
+      for(let t = 0; t < 1; t += 0.125){
+        const t2 = t * t, t3 = t2 * t;
+        out.push({
+          x: 0.5 * ((2 * p1.x) + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3),
+          y: 0.5 * ((2 * p1.y) + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3),
+        });
+      }
+    }
+    out.push(pts[pts.length - 1]);
+    return out;
+  };
+  const el = (name, attrs, parent) => { const e = document.createElementNS(NS, name); Object.entries(attrs || {}).forEach(([k, v]) => e.setAttribute(k, v)); if(parent) parent.appendChild(e); return e; };
+
+  let defs = svg.querySelector("defs") || svg.insertBefore(el("defs"), svg.firstChild);
+  if(!defs.querySelector("#riverTemplate")){
+    const pat = el("pattern", { id: "riverTemplate", patternUnits: "userSpaceOnUse", width: RIVER_TILE_SIZE, height: RIVER_TILE_SIZE }, defs);
+    el("image", { href: RIVER_TEMPLATE_URL, x: 0, y: 0, width: RIVER_TILE_SIZE, height: RIVER_TILE_SIZE, preserveAspectRatio: "none" }, pat);
+    const f = el("filter", { id: "riverEdge", x: "-10%", y: "-10%", width: "120%", height: "120%" }, defs);
+    el("feTurbulence", { type: "fractalNoise", baseFrequency: "0.18", numOctaves: "2", seed: "7", result: "n" }, f);
+    el("feDisplacementMap", { in: "SourceGraphic", in2: "n", scale: "2.2", xChannelSelector: "R", yChannelSelector: "G", result: "d" }, f);
+    el("feGaussianBlur", { in: "d", stdDeviation: "0.25" }, f);
+  }
+
+  const layer = el("g", { id: "map-river-layer", "pointer-events": "none" });
+  rivers.forEach((river, ri) => {
+    const mapPts = river.path.map(toMap).filter(p => Number.isFinite(p.x) && Number.isFinite(p.y));
+    if(mapPts.length < 2) return;
+    const id = `riverMask${ri}`;
+    const mask = el("mask", { id, maskUnits: "userSpaceOnUse", x: -10, y: -10, width: 120, height: 120 }, defs);
+    const g = el("g", { fill: "#fff", filter: "url(#riverEdge)" }, mask);
+    const base = (Number(river.width) || 1) * cellSize * 0.55 * RIVER_WIDTH_SCALE;
+    smooth(mapPts).forEach((p, i) => {
+      const r = base * (0.8 + 0.4 * hash(i, ri + 11));
+      el("circle", { cx: p.x.toFixed(2), cy: p.y.toFixed(2), r: r.toFixed(2) }, g);
+    });
+    el("rect", { x: -10, y: -10, width: 120, height: 120, fill: "url(#riverTemplate)", mask: `url(#${id})` }, layer);
+  });
+  return layer;
+}
+
 function renderMap(){
   if(!environmentAssetsLoaded) return;
   const places = document.getElementById("mapPlaces");
@@ -1372,6 +1426,8 @@ function renderMap(){
       if(defs) defs.appendChild(fogMask);
       const worldRevealLayer = document.createElementNS(NS, "g");
       worldRevealLayer.setAttribute("mask", "url(#map-fog-mask)");
+      const riverLayer = buildRiverLayer(NS, svg, geography, gridSize, cellSize);
+      if(riverLayer) worldRevealLayer.appendChild(riverLayer);
       worldRevealLayer.appendChild(fullMapRoadLayer);
       const discoveredBuildingLayer = document.createElementNS(NS, "g");
       discoveredBuildingLayer.setAttribute("id", "map-discovered-buildings");

@@ -1,0 +1,9 @@
+{
+  "days_per_year": 360,
+  "seasons": [
+    {"id": "spring", "days": 90},
+    {"id": "summer", "days": 90},
+    {"id": "fall", "days": 90},
+    {"id": "winter", "days": 90}
+  ]
+}

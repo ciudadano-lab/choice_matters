@@ -38,6 +38,10 @@ EXPECTED_FACTOR_IDS = {
     "multiplayer_pacing_scale_two",
     "multiplayer_pacing_scale_three",
     "multiplayer_pacing_scale_four_or_more",
+    "spring_season",
+    "summer_season",
+    "fall_season",
+    "winter_season",
 }
 EXPECTED_LOG_SOURCES = {
     "location_danger",
@@ -60,6 +64,10 @@ EXPECTED_LOG_SOURCES = {
     "approach_fits",
     "approach_mismatch",
     "multiplayer_pacing_scale",
+    "spring_season",
+    "summer_season",
+    "fall_season",
+    "winter_season",
 }
 
 
@@ -168,13 +176,13 @@ def _record(result, name):
     return next(step for step in result.steps if step.name == name)
 
 
-def test_shipped_content_has_twenty_four_factor_records_and_five_templates():
+def test_shipped_content_has_twenty_eight_factor_records_and_five_templates():
     library = get_library()
 
     assert {factor.id for factor in library.factors} == EXPECTED_FACTOR_IDS
-    assert len(library.factors) == 24
+    assert len(library.factors) == 28
     assert {factor.log_source or factor.id for factor in library.factors} == EXPECTED_LOG_SOURCES
-    assert len(EXPECTED_LOG_SOURCES) == 20
+    assert len(EXPECTED_LOG_SOURCES) == 24
     assert len(library.templates) == 5
     assert set(library.templates) == {
         "noticed_chain", "noise_chain", "travel_chain", "attack_chain",
@@ -925,6 +933,36 @@ def test_factor_log_order_is_by_order_then_id_not_file_order(tmp_path):
     sources = [item["source"] for item in gate.modifiers]
 
     assert sources.index("a_factor") < sources.index("z_factor")
+
+
+def test_seasonal_factors_only_change_current_rule_chances():
+    spring_state = _state()
+    summer_state = _state()
+    spring_state["currentDay"] = 1
+    summer_state["currentDay"] = 91
+    action = _action()
+
+    legacy_spring = _record(
+        run_chain(spring_state, action, 7, rules="legacy"),
+        "noticed",
+    )
+    legacy_summer = _record(
+        run_chain(summer_state, action, 7, rules="legacy"),
+        "noticed",
+    )
+    current_spring = _record(
+        run_chain(spring_state, action, 7, rules="current"),
+        "noticed",
+    )
+    current_summer = _record(
+        run_chain(summer_state, action, 7, rules="current"),
+        "noticed",
+    )
+
+    assert legacy_spring.chance == legacy_summer.chance
+    assert current_spring.chance != current_summer.chance
+    assert any(item["source"] == "spring_season" for item in current_spring.counters)
+    assert any(item["source"] == "summer_season" for item in current_summer.modifiers)
 
 
 def test_loaded_library_data_is_read_only():

@@ -22,6 +22,7 @@ from pydantic import (
 )
 
 from action_registry import get_action_chain_map
+from calendar_data import calendar_for_day
 from probability_config import (
     APPROACH_FIT_BANDS,
     DEFAULT_CURRENT_DAY,
@@ -149,6 +150,7 @@ class Factor(StrictModel):
     explanation: str = Field(min_length=1)
     status: Literal["live", "draft"]
     source: Literal["human", "adjudicator", "playtest"]
+    rules: tuple[Literal["legacy", "current"], ...] = ("legacy", "current")
     notes: str = ""
 
     @model_validator(mode="after")
@@ -350,6 +352,16 @@ def _input_weather(
 ) -> str | None:
     weather = state.get("weather", "clear")
     return weather if isinstance(weather, str) else None
+
+
+def _input_calendar_season(
+    state: dict[str, Any], action: Any, ctx: InputContext
+) -> str:
+    try:
+        day = int(state.get("currentDay", DEFAULT_CURRENT_DAY))
+    except (TypeError, ValueError):
+        day = DEFAULT_CURRENT_DAY
+    return str(calendar_for_day(day)["currentSeason"])
 
 
 def _input_action_type(
@@ -641,6 +653,7 @@ INPUT_REGISTRY: Mapping[str, InputFunction] = MappingProxyType({
     "location.zombiePopulation": _input_zombie_population,
     "clock.hour": _input_clock_hour,
     "world.weather": _input_weather,
+    "calendar.season": _input_calendar_season,
     "action.type": _input_action_type,
     "action.stealth_intent": _input_stealth_intent,
     "plan.known_location_ratio": _input_plan_known_location_ratio,
@@ -674,6 +687,7 @@ _NUMERIC_INPUTS = frozenset({
 _INPUT_TYPES = {
     **{name: "number" for name in _NUMERIC_INPUTS},
     "world.weather": "string",
+    "calendar.season": "string",
     "action.type": "string",
     "action.stealth_intent": "bool",
     "plan.has_fallback": "bool",
@@ -721,10 +735,13 @@ class FactorLibrary:
         ctx: InputContext,
         step_kind: str,
         chain_template: str | None = None,
+        rules: Literal["legacy", "current"] = "legacy",
     ) -> list[tuple[Factor, float]]:
         evaluated = []
         for factor in self.factors:
             if factor.status != "live" or step_kind not in factor.applies_to.step_kinds:
+                continue
+            if rules not in factor.rules:
                 continue
             if (
                 factor.applies_to.chains

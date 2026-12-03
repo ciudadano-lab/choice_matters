@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import math
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from factor_library import FactorLibrary, get_library
 from probability_config import (
@@ -98,6 +98,7 @@ def run_chain(
     library: FactorLibrary | None = None,
     plan_features: PlanFeatures | None = None,
     chain_template: str | None = None,
+    rules: Literal["legacy", "current"] = "legacy",
 ) -> ChainResult:
     active_library = library if library is not None else _DEFAULT_LIBRARY
     if chain_template is not None:
@@ -141,6 +142,7 @@ def run_chain(
             context,
             spec.kind,
             resolved_chain_template,
+            rules,
         ):
             entry = {
                 "source": factor.log_source or factor.id,

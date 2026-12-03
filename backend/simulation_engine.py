@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from action_registry import EFFECT_HANDLER_NAMES, EffectRecord, get_live_actions
+from calendar_data import update_calendar_fields
 from economy import apply_action_yield, cap_resource_stores, get_health_recovery_config
 from probability_config import (
     DEFAULT_PLAN_QUALITY,
@@ -371,6 +372,7 @@ class SimulationEngine:
             plan_quality=action.parameters.get("planQuality", DEFAULT_PLAN_QUALITY),
             plan_features=plan_features,
             chain_template=action.parameters.get("chainTemplate"),
+            rules=rules,
         )
 
         if action.actionType in self.POLICY_ACTIONS:
@@ -463,6 +465,7 @@ class SimulationEngine:
         new_time, day_delta = self._advance_time(state.get("currentTime", "00:00"), result["timeConsumed"])
         state["currentTime"] = new_time
         state["currentDay"] = state.get("currentDay", 1) + day_delta
+        update_calendar_fields(state)
         state["players"] = state.get("players", [])
         state["locations"] = state.get("locations", [])
         state["factions"] = state.get("factions", [])

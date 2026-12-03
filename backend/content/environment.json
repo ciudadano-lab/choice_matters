@@ -1,0 +1,98 @@
+{
+  "district_profiles": {
+    "core": {
+      "soil": {"minimum": 0.15, "maximum": 0.35},
+      "water_access": {"minimum": 0.25, "maximum": 0.55},
+      "cold": {"minimum": 0.2, "maximum": 0.45},
+      "contamination": {"minimum": 0.45, "maximum": 0.75}
+    },
+    "residential": {
+      "soil": {"minimum": 0.35, "maximum": 0.65},
+      "water_access": {"minimum": 0.3, "maximum": 0.6},
+      "cold": {"minimum": 0.25, "maximum": 0.5},
+      "contamination": {"minimum": 0.2, "maximum": 0.5}
+    },
+    "industry": {
+      "soil": {"minimum": 0.05, "maximum": 0.25},
+      "water_access": {"minimum": 0.2, "maximum": 0.5},
+      "cold": {"minimum": 0.25, "maximum": 0.55},
+      "contamination": {"minimum": 0.65, "maximum": 0.95}
+    },
+    "trade": {
+      "soil": {"minimum": 0.15, "maximum": 0.4},
+      "water_access": {"minimum": 0.4, "maximum": 0.75},
+      "cold": {"minimum": 0.2, "maximum": 0.5},
+      "contamination": {"minimum": 0.3, "maximum": 0.65}
+    },
+    "commercial": {
+      "soil": {"minimum": 0.1, "maximum": 0.35},
+      "water_access": {"minimum": 0.25, "maximum": 0.55},
+      "cold": {"minimum": 0.2, "maximum": 0.5},
+      "contamination": {"minimum": 0.35, "maximum": 0.7}
+    },
+    "institutional": {
+      "soil": {"minimum": 0.2, "maximum": 0.45},
+      "water_access": {"minimum": 0.3, "maximum": 0.6},
+      "cold": {"minimum": 0.2, "maximum": 0.5},
+      "contamination": {"minimum": 0.3, "maximum": 0.65}
+    },
+    "rural": {
+      "soil": {"minimum": 0.6, "maximum": 0.9},
+      "water_access": {"minimum": 0.3, "maximum": 0.65},
+      "cold": {"minimum": 0.25, "maximum": 0.55},
+      "contamination": {"minimum": 0.05, "maximum": 0.3}
+    },
+    "wilderness": {
+      "soil": {"minimum": 0.45, "maximum": 0.8},
+      "water_access": {"minimum": 0.35, "maximum": 0.75},
+      "cold": {"minimum": 0.35, "maximum": 0.7},
+      "contamination": {"minimum": 0.0, "maximum": 0.15}
+    },
+    "outskirts": {
+      "soil": {"minimum": 0.35, "maximum": 0.7},
+      "water_access": {"minimum": 0.25, "maximum": 0.6},
+      "cold": {"minimum": 0.25, "maximum": 0.55},
+      "contamination": {"minimum": 0.15, "maximum": 0.45}
+    },
+    "default": {
+      "soil": {"minimum": 0.3, "maximum": 0.6},
+      "water_access": {"minimum": 0.25, "maximum": 0.6},
+      "cold": {"minimum": 0.25, "maximum": 0.55},
+      "contamination": {"minimum": 0.2, "maximum": 0.6}
+    }
+  },
+  "location_type_modifiers": {
+    "apartment": {"soil": -0.2},
+    "farm": {"soil": 0.3},
+    "greenhouse": {"soil": 0.1, "cold": -0.4},
+    "paved_lot": {"soil": -0.8},
+    "fishing_coop": {"water_access": 0.15},
+    "ferry_landing": {"water_access": 0.15},
+    "marina": {"water_access": 0.2},
+    "workshop": {"soil": -0.1}
+  },
+  "river_distance_overrides": [
+    {"maximum_distance_cells": 1, "water_access_delta": 0.35},
+    {"maximum_distance_cells": 3, "water_access_delta": 0.15}
+  ],
+  "river": {
+    "width": 1.0,
+    "cell_jitter": 0.16,
+    "route_jitter": 1.8,
+    "diagonal_step_cost": 1.4142135623730951,
+    "straight_run_threshold": 3,
+    "straight_run_penalty": 0.12,
+    "road_crossing_cost": 50.0,
+    "required_location_types": [
+      "ferry_landing",
+      "marina",
+      "fishing_coop",
+      "workshop"
+    ],
+    "optional_location_types": ["apartment", "prison"],
+    "tributary_enabled": true,
+    "tributary_chance": 0.35,
+    "tributary_min_length": 3,
+    "tributary_max_length": 6
+  }
+}

@@ -36,5 +36,85 @@
     "explanation": "Bad weather can make activity more noticeable.",
     "status": "live",
     "source": "human"
+  },
+  {
+    "id": "spring_season",
+    "order": 41,
+    "label": "Spring",
+    "category": "environment",
+    "kind": "situation",
+    "role": "counter",
+    "applies_to": {"step_kinds": ["gate", "encounter"]},
+    "calc": {
+      "type": "threshold",
+      "input": "calendar.season",
+      "op": "eq",
+      "value": "spring",
+      "delta": 0.01
+    },
+    "explanation": "Spring growth softens the environment.",
+    "status": "live",
+    "source": "human",
+    "rules": ["current"]
+  },
+  {
+    "id": "summer_season",
+    "order": 42,
+    "label": "Summer",
+    "category": "environment",
+    "kind": "situation",
+    "role": "modifier",
+    "applies_to": {"step_kinds": ["gate", "encounter"]},
+    "calc": {
+      "type": "threshold",
+      "input": "calendar.season",
+      "op": "eq",
+      "value": "summer",
+      "delta": 0.01
+    },
+    "explanation": "Summer heat makes travel more taxing.",
+    "status": "live",
+    "source": "human",
+    "rules": ["current"]
+  },
+  {
+    "id": "fall_season",
+    "order": 43,
+    "label": "Fall",
+    "category": "environment",
+    "kind": "situation",
+    "role": "modifier",
+    "applies_to": {"step_kinds": ["gate", "encounter"]},
+    "calc": {
+      "type": "threshold",
+      "input": "calendar.season",
+      "op": "eq",
+      "value": "fall",
+      "delta": 0.02
+    },
+    "explanation": "Falling temperatures complicate travel.",
+    "status": "live",
+    "source": "human",
+    "rules": ["current"]
+  },
+  {
+    "id": "winter_season",
+    "order": 44,
+    "label": "Winter",
+    "category": "environment",
+    "kind": "situation",
+    "role": "modifier",
+    "applies_to": {"step_kinds": ["gate", "encounter"]},
+    "calc": {
+      "type": "threshold",
+      "input": "calendar.season",
+      "op": "eq",
+      "value": "winter",
+      "delta": 0.04
+    },
+    "explanation": "Winter weather makes activity more hazardous.",
+    "status": "live",
+    "source": "human",
+    "rules": ["current"]
   }
 ]

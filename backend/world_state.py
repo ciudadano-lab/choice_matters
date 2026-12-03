@@ -6,6 +6,10 @@ import random
 from dataclasses import dataclass, field
 from typing import Any
 
+from calendar_data import calendar_for_day
+from environment_content import load_environment_content
+from environment_profiles import apply_environment_profiles
+from river_network import generate_river_features
 from road_network import attach_location, generate_road_network
 from economy import get_starting_resources
 from world_content import WorldContent, load_world_content
@@ -563,6 +567,158 @@ def _generate_geography(seed: int) -> list[dict[str, Any]]:
     ]
 
 
+def _river_cell_set(geography: list[dict[str, Any]]) -> set[tuple[int, int]]:
+    return {
+        (cell[0], cell[1])
+        for feature in geography
+        if feature.get("type") == "river"
+        for cell in feature.get("cells", [])
+        if isinstance(cell, list)
+        and len(cell) == 2
+        and isinstance(cell[0], int)
+        and isinstance(cell[1], int)
+    }
+
+
+def _sync_river_bridges(
+    geography: list[dict[str, Any]],
+    road_network: dict[str, Any],
+    subdiv: int,
+    grid_size: int,
+) -> None:
+    bridge_cells: set[tuple[int, int]] = set()
+    for node in road_network.get("nodes", []):
+        if not isinstance(node, dict) or node.get("bridge") is not True:
+            continue
+        bridge_cells.add((
+            min(int(node["i"]) // subdiv, grid_size - 1),
+            min(int(node["j"]) // subdiv, grid_size - 1),
+        ))
+    for feature in geography:
+        if feature.get("type") != "river":
+            continue
+        feature_cells = {
+            (cell[0], cell[1])
+            for cell in feature.get("cells", [])
+            if isinstance(cell, list) and len(cell) == 2
+        }
+        feature["bridges"] = [
+            {"x": x, "y": y}
+            for x, y in sorted(feature_cells & bridge_cells)
+        ]
+
+
+def _ensure_river_and_environment(world_state: "WorldState") -> bool:
+    environment_content = load_environment_content()
+    grid = world_state.cityLayout.get("gridSize", GRID_SIZE)
+    if not isinstance(grid, int) or grid < 2:
+        grid = GRID_SIZE
+        world_state.cityLayout["gridSize"] = grid
+    districts = world_state.cityLayout.get("districts")
+    if not isinstance(districts, list):
+        districts = []
+        world_state.cityLayout["districts"] = districts
+    known_districts = {
+        str(district.get("id"))
+        for district in districts
+        if isinstance(district, dict) and district.get("id") is not None
+    }
+    for location in world_state.locations:
+        district_id = location.get("district")
+        if isinstance(district_id, str) and district_id not in known_districts:
+            districts.append({
+                "id": district_id,
+                "name": district_id.replace("_", " ").title(),
+                "role": "default",
+                "area": {"x": 0, "y": 0, "width": grid, "height": grid},
+            })
+            known_districts.add(district_id)
+
+    required_types = set(environment_content.river.required_location_types)
+    available_types = {
+        str(location.get("type", "")).casefold()
+        for location in world_state.locations
+    }
+    valid_main_river = any(
+        feature.get("type") == "river"
+        and feature.get("id") == "river_main"
+        and isinstance(feature.get("cells"), list)
+        and bool(feature["cells"])
+        for feature in world_state.geography
+    )
+    changed = False
+    has_grid_locations = _has_grid_locations(world_state.locations, grid)
+    if not valid_main_river and has_grid_locations:
+        generated_rivers = generate_river_features(
+            world_state.locations,
+            world_state.seed,
+            grid,
+            environment_content.river.model_dump(),
+            require_all_waypoints=required_types.issubset(available_types),
+        )
+        world_state.geography = [
+            feature
+            for feature in world_state.geography
+            if feature.get("type") != "river"
+        ] + generated_rivers
+        changed = True
+
+    before_districts = copy.deepcopy(world_state.cityLayout.get("districts", []))
+    before_locations = [
+        copy.deepcopy(location.get("environment"))
+        for location in world_state.locations
+    ]
+    apply_environment_profiles(
+        world_state.cityLayout.get("districts", []),
+        world_state.locations,
+        [
+            feature
+            for feature in world_state.geography
+            if feature.get("type") == "river"
+        ],
+        world_state.seed,
+    )
+    if (
+        before_districts != world_state.cityLayout.get("districts", [])
+        or before_locations
+        != [location.get("environment") for location in world_state.locations]
+    ):
+        changed = True
+
+    rivers = _river_cell_set(world_state.geography)
+    road_network = world_state.cityLayout.get("roadNetwork")
+    if world_state.locations and _has_grid_locations(world_state.locations, grid):
+        if (
+            not isinstance(road_network, dict)
+            or road_network.get("version") != 3
+            or {
+                tuple(cell)
+                for cell in road_network.get("riverCells", [])
+                if isinstance(cell, list) and len(cell) == 2
+            }
+            != rivers
+        ):
+            road_network = generate_road_network(
+                world_state.locations,
+                world_state.seed,
+                grid,
+                river_cells=rivers,
+                river_crossing_cost=environment_content.river.road_crossing_cost,
+            )
+            road_network["riverCrossingCost"] = (
+                environment_content.river.road_crossing_cost
+            )
+            world_state.cityLayout["roadNetwork"] = road_network
+            changed = True
+        _sync_river_bridges(
+            world_state.geography,
+            road_network,
+            int(road_network.get("subdiv", 4)),
+            grid,
+        )
+    return changed
+
+
 def _zone_center(area: dict[str, int], seed: str) -> tuple[int, int]:
     x = _make_coordinate(seed, "x", area["x"], area["x"] + area.get("width", 0))
     y = _make_coordinate(seed, "y", area["y"], area["y"] + area.get("height", 0))
@@ -1029,12 +1185,16 @@ def _ensure_road_network(world_state: "WorldState" | dict[str, Any]) -> dict[str
             world_state["cityLayout"] = city_layout
         else:
             world_state.cityLayout = city_layout
-    grid = city_layout.get("gridSize", GRID_SIZE)
-    road_network = city_layout.get("roadNetwork")
-    if not isinstance(road_network, dict) or road_network.get("version") != 2:
-        road_network = generate_road_network(locations, seed, grid)
-        city_layout["roadNetwork"] = road_network
-        _refresh_layers_for_state(world_state)
+    if isinstance(world_state, dict):
+        state = WorldState.from_dict(world_state)
+        world_state["cityLayout"] = state.cityLayout
+        world_state["geography"] = state.geography
+        locations[:] = state.locations
+        city_layout = world_state["cityLayout"]
+    else:
+        _ensure_river_and_environment(world_state)
+        city_layout = world_state.cityLayout
+    road_network = city_layout.get("roadNetwork", {})
     return road_network
 
 
@@ -1051,6 +1211,28 @@ def _ensure_free_location_cell(
         for item in locations
         if item.get("id") != location.get("id")
     }
+    geography = city_layout.get("geography", [])
+    if not geography and isinstance(city_layout.get("roadNetwork"), dict):
+        # River cells are stored in the network as well as on geography features.
+        river_cells = {
+            tuple(cell)
+            for cell in city_layout["roadNetwork"].get("riverCells", [])
+            if isinstance(cell, list) and len(cell) == 2
+        }
+    else:
+        river_cells = set()
+    river_cells.update(_river_cell_set(geography))
+    occupied.update(river_cells)
+    occupied.update(
+        (x, y + 1)
+        for x, y in river_cells
+        if y + 1 < grid
+    )
+    for existing in locations:
+        coordinates = existing.get("coordinates", {})
+        x, y = coordinates.get("x"), coordinates.get("y")
+        if isinstance(x, int) and isinstance(y, int) and y > 0:
+            occupied.add((x, y - 1))
     coordinate = location["coordinates"]
     cell = (coordinate["x"], coordinate["y"])
     if 0 <= cell[0] < grid and 0 <= cell[1] < grid and cell not in occupied:
@@ -1101,8 +1283,44 @@ def _append_materialized_location(
 
     _ensure_free_location_cell(location, locations, district, seed, city_layout)
     road_network = _ensure_road_network(world_state)
-    attach_location(road_network, location, locations, seed, grid)
+    if isinstance(world_state, dict):
+        city_layout = world_state["cityLayout"]
+        locations = world_state["locations"]
+    attach_location(
+        road_network,
+        location,
+        locations,
+        seed,
+        grid,
+        river_cells={
+            tuple(cell)
+            for cell in road_network.get("riverCells", [])
+            if isinstance(cell, list) and len(cell) == 2
+        },
+        river_crossing_cost=float(road_network.get("riverCrossingCost", 0.0)),
+    )
     locations.append(location)
+    geography = (
+        world_state.geography
+        if isinstance(world_state, WorldState)
+        else world_state.get("geography", [])
+    )
+    apply_environment_profiles(
+        city_layout.get("districts", []),
+        locations,
+        [
+            feature
+            for feature in geography
+            if feature.get("type") == "river"
+        ],
+        seed,
+    )
+    _sync_river_bridges(
+        geography,
+        road_network,
+        int(road_network.get("subdiv", 4)),
+        grid,
+    )
     _refresh_layers_for_state(world_state)
 
 
@@ -1195,7 +1413,6 @@ def generate_initial_world_state(players: list[dict[str, Any]], seed: int) -> Wo
     world = WorldState(
         currentTime="06:00",
         currentDay=1,
-        currentSeason="spring",
         weather="clear",
         geography=geography,
         locations=locations,
@@ -1214,7 +1431,40 @@ def generate_initial_world_state(players: list[dict[str, Any]], seed: int) -> Wo
     for player in world.players:
         _ensure_player_entities(player)
     world.cityLayout = _generate_city_layout(seed)
-    world.cityLayout["roadNetwork"] = generate_road_network(world.locations, seed, GRID_SIZE)
+    environment_content = load_environment_content()
+    river_features = generate_river_features(
+        world.locations,
+        seed,
+        GRID_SIZE,
+        environment_content.river.model_dump(),
+    )
+    world.geography = [
+        feature for feature in world.geography if feature.get("type") != "river"
+    ] + river_features
+    apply_environment_profiles(
+        world.cityLayout["districts"],
+        world.locations,
+        river_features,
+        seed,
+    )
+    river_cells = _river_cell_set(river_features)
+    world.cityLayout["roadNetwork"] = generate_road_network(
+        world.locations,
+        seed,
+        GRID_SIZE,
+        river_cells=river_cells,
+        river_crossing_cost=environment_content.river.road_crossing_cost,
+    )
+    world.cityLayout["roadNetwork"]["riverCrossingCost"] = (
+        environment_content.river.road_crossing_cost
+    )
+    _sync_river_bridges(
+        world.geography,
+        world.cityLayout["roadNetwork"],
+        int(world.cityLayout["roadNetwork"].get("subdiv", 4)),
+        GRID_SIZE,
+    )
+    world.refresh_layers()
     world.emergentTemplates = _generate_emergent_templates(seed)
     world.poiTemplates = poi_templates
     if players:
@@ -1333,7 +1583,6 @@ def append_world_history_event(world_state: "WorldState" | dict[str, Any], paylo
 class WorldState:
     currentTime: str = "00:00"
     currentDay: int = 1
-    currentSeason: str = "spring"
     weather: str = "clear"
     geography: list[dict[str, Any]] = field(default_factory=list)
     locations: list[dict[str, Any]] = field(default_factory=list)
@@ -1357,6 +1606,18 @@ class WorldState:
     playerKnownWorld: dict[str, Any] = field(default_factory=dict)
     rumoredWorld: dict[str, Any] = field(default_factory=dict)
     proposedDiscoveries: list[dict[str, Any]] = field(default_factory=list)
+
+    @property
+    def currentYear(self) -> int:
+        return int(calendar_for_day(self.currentDay)["currentYear"])
+
+    @property
+    def dayOfYear(self) -> int:
+        return int(calendar_for_day(self.currentDay)["dayOfYear"])
+
+    @property
+    def currentSeason(self) -> str:
+        return str(calendar_for_day(self.currentDay)["currentSeason"])
 
     @classmethod
     def from_room_state(cls, room_state: dict[str, Any] | None, seed: int | None = None) -> "WorldState":
@@ -1421,7 +1682,6 @@ class WorldState:
         state = cls(
             currentTime=_coerce_str(raw.get("currentTime"), "00:00"),
             currentDay=_coerce_int(raw.get("currentDay"), 1),
-            currentSeason=_coerce_str(raw.get("currentSeason"), "spring"),
             weather=_coerce_str(raw.get("weather"), "clear"),
             geography=_coerce_list(raw.get("geography"), []),
             locations=_coerce_list(raw.get("locations"), []),
@@ -1475,17 +1735,7 @@ class WorldState:
         for player in state.players:
             if isinstance(player, dict):
                 _ensure_player_entities(player)
-        grid = state.cityLayout.get("gridSize", GRID_SIZE)
-        road_network = state.cityLayout.get("roadNetwork")
-        if (
-            (not isinstance(road_network, dict) or road_network.get("version") != 2)
-            and _has_grid_locations(state.locations, grid)
-        ):
-            state.cityLayout["roadNetwork"] = generate_road_network(
-                state.locations,
-                state.seed,
-                grid,
-            )
+        if _ensure_river_and_environment(state):
             state.refresh_layers()
         if not state.actualWorld:
             state.refresh_layers()
@@ -1496,6 +1746,8 @@ class WorldState:
             "currentTime": self.currentTime,
             "currentDay": self.currentDay,
             "currentSeason": self.currentSeason,
+            "currentYear": self.currentYear,
+            "dayOfYear": self.dayOfYear,
             "weather": self.weather,
             "geography": copy.deepcopy(self.geography),
             "locations": copy.deepcopy(self.locations),
@@ -1532,18 +1784,7 @@ def normalize_room_state(room_state: dict[str, Any] | None) -> dict[str, Any]:
     if not raw:
         raw = {}
     world_state = WorldState.from_room_state(raw)
-    city_layout = world_state.cityLayout
-    grid = city_layout.get("gridSize", GRID_SIZE)
-    road_network = city_layout.get("roadNetwork")
-    if (
-        (not isinstance(road_network, dict) or road_network.get("version") != 2)
-        and _has_grid_locations(world_state.locations, grid)
-    ):
-        city_layout["roadNetwork"] = generate_road_network(
-            world_state.locations,
-            world_state.seed,
-            grid,
-        )
+    if _ensure_river_and_environment(world_state):
         world_state.refresh_layers()
     raw["world_state"] = world_state.to_dict()
     if not isinstance(raw.get("pendingDecisions"), dict):

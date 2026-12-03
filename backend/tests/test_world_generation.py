@@ -1,3 +1,5 @@
+import copy
+
 from game_data import fresh_room_state
 from simulation_engine import StructuredAction, SimulationEngine
 from world_state import LOCATION_RESOURCE_PROFILES, WorldState, _assign_coordinates, _make_location, _generate_districts, generate_initial_world_state, materialize_poi, settlement_tier
@@ -31,6 +33,15 @@ def test_materialize_poi_adds_a_discovered_location():
     assert any(location["id"] == poi["id"] for location in world.locations)
     assert poi["connections"]
     assert poi["id"] in world.cityLayout["roadNetwork"]["access"]
+    river_cells = {
+        tuple(cell)
+        for feature in world.geography
+        if feature.get("type") == "river"
+        for cell in feature.get("cells", [])
+    }
+    x, y = poi["coordinates"]["x"], poi["coordinates"]["y"]
+    assert (x, y) not in river_cells
+    assert y == 0 or (x, y - 1) not in river_cells
 
 
 def test_generate_initial_world_state_includes_city_layout_and_procedural_traits():
@@ -39,10 +50,154 @@ def test_generate_initial_world_state_includes_city_layout_and_procedural_traits
     assert world.cityLayout["cityName"]
     assert world.cityLayout["districts"]
     assert world.cityLayout["roads"]
-    assert world.cityLayout["roadNetwork"]["version"] == 2
+    assert world.cityLayout["roadNetwork"]["version"] == 3
     assert world.cityLayout["roadNetwork"]["subdiv"] == 4
     assert any(location.get("history") for location in world.locations)
     assert any(location.get("factionControl") is not None for location in world.locations)
+
+
+def test_generated_river_is_seeded_clear_of_locations_and_has_required_waypoints():
+    world = generate_initial_world_state([], seed=11)
+    river = next(
+        feature
+        for feature in world.geography
+        if feature.get("id") == "river_main"
+    )
+    river_cells = {tuple(cell) for cell in river["cells"]}
+
+    assert river == next(
+        feature
+        for feature in generate_initial_world_state([], seed=11).geography
+        if feature.get("id") == "river_main"
+    )
+    assert all(
+        (location["coordinates"]["x"], location["coordinates"]["y"])
+        not in river_cells
+        for location in world.locations
+    )
+    assert all(
+        (location["coordinates"]["x"], location["coordinates"]["y"] - 1)
+        not in river_cells
+        for location in world.locations
+        if location["coordinates"]["y"] > 0
+    )
+    assert all(
+        any(
+            abs(location["coordinates"]["x"] - cell_x)
+            + abs(location["coordinates"]["y"] - cell_y)
+            == 1
+            for cell_x, cell_y in river_cells
+        )
+        for location in world.locations
+        if location["type"] in {"ferry_landing", "marina", "fishing_coop", "workshop"}
+    )
+
+    road_network = world.cityLayout["roadNetwork"]
+    subdiv = road_network["subdiv"]
+    bridge_nodes = [
+        node for node in road_network["nodes"] if node.get("bridge") is True
+    ]
+    assert bridge_nodes
+    for node in road_network["nodes"]:
+        cell = (
+            min(node["i"] // subdiv, world.cityLayout["gridSize"] - 1),
+            min(node["j"] // subdiv, world.cityLayout["gridSize"] - 1),
+        )
+        if cell in river_cells:
+            assert node.get("bridge") is True
+        else:
+            assert "bridge" not in node
+    assert road_network["bridges"]
+    assert river["bridges"]
+    recorded_bridge_cells = {
+        (bridge["x"], bridge["y"])
+        for feature in world.geography
+        if feature.get("type") == "river"
+        for bridge in feature.get("bridges", [])
+    }
+    for node in bridge_nodes:
+        cell = (
+            min(node["i"] // subdiv, world.cityLayout["gridSize"] - 1),
+            min(node["j"] // subdiv, world.cityLayout["gridSize"] - 1),
+        )
+        assert cell in recorded_bridge_cells
+    location_ids = {location["id"] for location in world.locations}
+    adjacent = {location_id: set() for location_id in location_ids}
+    for link in road_network["links"]:
+        adjacent[link["from"]].add(link["to"])
+        adjacent[link["to"]].add(link["from"])
+    reached = set()
+    pending = [min(location_ids)]
+    while pending:
+        location_id = pending.pop()
+        if location_id in reached:
+            continue
+        reached.add(location_id)
+        pending.extend(adjacent[location_id] - reached)
+    assert reached == location_ids
+
+
+def test_old_world_normalization_migrates_river_without_moving_locations():
+    from world_state import WorldState
+
+    world = generate_initial_world_state([], seed=23)
+    old_state = world.to_dict()
+    before_coordinates = {
+        location["id"]: copy.deepcopy(location["coordinates"])
+        for location in old_state["locations"]
+    }
+    old_state["geography"] = [
+        {
+            "type": "river",
+            "name": "Ashen River",
+            "path": [{"x": 1, "y": 0}, {"x": 1, "y": 9}],
+        }
+        if feature.get("type") == "river"
+        else feature
+        for feature in old_state["geography"]
+    ]
+    old_state["cityLayout"]["roadNetwork"]["version"] = 2
+
+    migrated = WorldState.from_dict(old_state)
+
+    assert {
+        location["id"]: location["coordinates"]
+        for location in migrated.locations
+    } == before_coordinates
+    assert any(feature.get("id") == "river_main" for feature in migrated.geography)
+    assert migrated.cityLayout["roadNetwork"]["version"] == 3
+    assert all(
+        isinstance(feature.get("cells"), list)
+        for feature in migrated.geography
+        if feature.get("type") == "river"
+    )
+
+
+def test_district_and_location_environment_profiles_are_normalized():
+    world = generate_initial_world_state([], seed=51)
+    expected_stats = {"soil", "water_access", "cold", "contamination"}
+
+    assert world.cityLayout["districts"]
+    assert all(
+        expected_stats <= set(district["environment"])
+        for district in world.cityLayout["districts"]
+    )
+    assert all(
+        expected_stats <= set(location["environment"])
+        and "riverDistance" in location["environment"]
+        for location in world.locations
+    )
+
+
+def test_calendar_properties_follow_current_day_after_advancing():
+    world = generate_initial_world_state([], seed=8)
+    world.currentDay = 91
+
+    state = world.to_dict()
+
+    assert state["currentSeason"] == "summer"
+    assert state["dayOfYear"] == 91
+    assert state["currentYear"] == 1
 
 
 def test_world_state_separates_actual_player_and_rumored_layers():
