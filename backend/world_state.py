@@ -151,6 +151,17 @@ def normalize_farm_record(farm: dict[str, Any]) -> dict[str, Any]:
     status = normalized.get("status", "growing")
     if status not in {"growing", "dormant", "failed"}:
         raise ValueError(f"Farm {farm_id!r} has invalid status {status!r}.")
+    failed_day = normalized.get("failed_day", planted_day)
+    if status == "failed":
+        try:
+            failed_day = int(failed_day)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Farm {farm_id!r} has an invalid failed_day.") from exc
+        if failed_day < 1:
+            raise ValueError(f"Farm {farm_id!r} has an invalid failed_day.")
+        normalized["failed_day"] = failed_day
+    else:
+        normalized.pop("failed_day", None)
     normalized.update({
         "id": farm_id,
         "location_id": location_id,

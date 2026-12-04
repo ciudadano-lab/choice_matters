@@ -53,10 +53,9 @@ def crop_fit(
     season: str,
     content: CropsContent | None = None,
 ) -> tuple[bool, float, str | None]:
-    farm_rules = (content or load_crops_content()).farms
     if not isinstance(environment, dict):
         return False, 0.0, "The location has no effective environment profile."
-    scores: list[float] = []
+    fit_score = 1.0
     for stat in _ENVIRONMENT_STATS:
         value = environment.get(stat)
         if (
@@ -65,26 +64,28 @@ def crop_fit(
             or not math.isfinite(float(value))
         ):
             return False, 0.0, f"The location has no valid {stat} environment value."
-        allowed = getattr(crop.allowed_environment, stat)
+        suitability = getattr(crop.allowed_environment, stat)
         numeric_value = float(value)
-        if not allowed.minimum <= numeric_value <= allowed.maximum:
+        possible = suitability.possible
+        comfortable = suitability.comfortable
+        if not possible.minimum <= numeric_value <= possible.maximum:
             return (
                 False,
                 0.0,
-                f"{crop.name} requires {stat} between {allowed.minimum:.2f} "
-                f"and {allowed.maximum:.2f}; this location has {numeric_value:.2f}.",
+                f"{crop.name} requires {stat} between {possible.minimum:.2f} "
+                f"and {possible.maximum:.2f}; this location has {numeric_value:.2f}.",
             )
-        span = allowed.maximum - allowed.minimum
-        if span == 0:
-            scores.append(1.0)
+        if comfortable.minimum <= numeric_value <= comfortable.maximum:
+            continue
+        if numeric_value < comfortable.minimum:
+            marginal_span = comfortable.minimum - possible.minimum
+            distance = comfortable.minimum - numeric_value
         else:
-            midpoint = (allowed.minimum + allowed.maximum) / 2
-            scores.append(
-                max(
-                    farm_rules.minimum_environment_fit,
-                    1.0 - abs(numeric_value - midpoint) / (span / 2),
-                )
-            )
+            marginal_span = possible.maximum - comfortable.maximum
+            distance = numeric_value - comfortable.maximum
+        marginal_progress = distance / marginal_span
+        stat_fit = 1.0 - marginal_progress * (1.0 - suitability.edge_fit)
+        fit_score *= stat_fit
     if season not in crop.allowed_environment.seasons:
         allowed_seasons = ", ".join(crop.allowed_environment.seasons)
         return (
@@ -93,7 +94,7 @@ def crop_fit(
             f"{crop.name} can only be planted in {allowed_seasons}; "
             f"the current season is {season}.",
         )
-    return True, sum(scores) / len(scores), None
+    return True, fit_score, None
 
 
 def farm_quality(
@@ -146,12 +147,16 @@ def farm_daily_harvest(
     content: CropsContent | None = None,
     library: FactorLibrary | None = None,
 ) -> int:
-    if farm.get("status") == "failed":
-        return 0
     crops = content or load_crops_content()
     crop = crops.crop_by_id(str(farm.get("crop", "")))
     if crop is None:
         raise ValueError(f"Farm {farm.get('id')!r} references an unknown crop.")
+    if farm.get("status") == "failed":
+        failed_day = int(farm.get("failed_day", farm.get("planted_day", 1)))
+        if day - failed_day <= crops.farms.recovery_days:
+            return 0
+        farm["status"] = "growing"
+        farm.pop("failed_day", None)
     farm_size = resolve_farm_size(farm.get("size"), crops)
 
     season = str(calendar_for_day(day)["currentSeason"])
@@ -165,6 +170,9 @@ def farm_daily_harvest(
         farm["status"] = "dormant"
         return 0
     farm["status"] = "growing"
+    planted_day = int(farm.get("planted_day", 1))
+    if day - planted_day < crop.growth_days:
+        return 0
 
     active_library = library or get_library()
     factor_state = dict(state)
@@ -195,6 +203,7 @@ def farm_daily_harvest(
     failure_roll = int.from_bytes(digest[:8], "big") / 2**64
     if failure_roll < failure_chance:
         farm["status"] = "failed"
+        farm["failed_day"] = day
         return 0
 
     yield_factor_values = {

@@ -889,12 +889,17 @@ class SimulationEngine:
         if location is None:
             return f"Unknown farm location: {action.target}."
         settlements = state.get("settlements", [])
-        if not isinstance(settlements, list) or not any(
-            isinstance(settlement, dict)
-            and settlement.get("location_id", settlement.get("location"))
-            == location_id
-            for settlement in settlements
-        ):
+        if not isinstance(settlements, list):
+            return "Establish a settlement at this location before planting a farm."
+        settlement = next(
+            (
+                item for item in settlements
+                if isinstance(item, dict)
+                and item.get("location_id", item.get("location")) == location_id
+            ),
+            None,
+        )
+        if settlement is None:
             return "Establish a settlement at this location before planting a farm."
 
         season = str(
@@ -909,12 +914,45 @@ class SimulationEngine:
         if not fits:
             return reason or f"{crop.name} is unsuitable for this location."
         try:
-            resolve_farm_size(action.parameters.get("size"), content)
+            farm_size = resolve_farm_size(action.parameters.get("size"), content)
         except ValueError as exc:
             return str(exc)
+        farm_tier = settlement_tier(
+            max(0, int(settlement.get("population", 0))),
+            load_world_content().settlements,
+        )
+        farm_limit = content.farms.max_farms_for_tier(farm_tier)
         farms = state.get("farms", [])
         if not isinstance(farms, list):
             raise ValueError("World farms must be a list.")
+        location_farm_count = sum(
+            1
+            for farm in farms
+            if isinstance(farm, dict)
+            and farm.get("location_id") == location_id
+        )
+        if location_farm_count >= farm_limit:
+            return (
+                f"This settlement's tier {farm_tier} allows at most "
+                f"{farm_limit} farms at this location."
+            )
+
+        planting_cost = content.farms.planting_cost(farm_size)
+        stores = settlement.get("stores")
+        if not isinstance(stores, dict):
+            return "The settlement has no valid stores for farm planting."
+        unaffordable = [
+            f"{resource} (need {amount}, have {int(stores.get(resource, 0))})"
+            for resource, amount in planting_cost.items()
+            if int(stores.get(resource, 0)) < amount
+        ]
+        if unaffordable:
+            return (
+                "Cannot afford farm planting cost: "
+                + ", ".join(unaffordable)
+                + "."
+            )
+
         expected_id = stable_farm_id(
             self.seed,
             action.actionId,
@@ -949,9 +987,24 @@ class SimulationEngine:
         location = self._get_location(state, location_id)
         if location is None:
             raise ValueError("Validated farm action lost its location record.")
+        settlement = next(
+            (
+                item for item in state.get("settlements", [])
+                if isinstance(item, dict)
+                and item.get("location_id", item.get("location")) == location_id
+            ),
+            None,
+        )
+        if settlement is None:
+            raise ValueError("Validated farm action lost its settlement.")
         farms = state.setdefault("farms", [])
         if not isinstance(farms, list):
             raise ValueError("World farms must be a list.")
+        farm_size = resolve_farm_size(action.parameters.get("size"), content)
+        for resource, amount in content.farms.planting_cost(farm_size).items():
+            settlement["stores"][resource] = (
+                int(settlement["stores"].get(resource, 0)) - amount
+            )
         farm_id = stable_farm_id(
             self.seed,
             action.actionId,
@@ -962,7 +1015,7 @@ class SimulationEngine:
             "id": farm_id,
             "location_id": location_id,
             "crop": crop.id,
-            "size": resolve_farm_size(action.parameters.get("size"), content),
+            "size": farm_size,
             "quality": farm_quality(crop, plan_features, content),
             "status": "growing",
             "planted_day": max(1, int(state.get("currentDay", 1))),

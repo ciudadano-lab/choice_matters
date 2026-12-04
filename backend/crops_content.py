@@ -36,10 +36,25 @@ class EnvironmentRange(StrictCropModel):
         return self
 
 
+class EnvironmentSuitability(StrictCropModel):
+    comfortable: EnvironmentRange
+    possible: EnvironmentRange
+    edge_fit: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def validate_ranges(self) -> EnvironmentSuitability:
+        if (
+            self.possible.minimum > self.comfortable.minimum
+            or self.possible.maximum < self.comfortable.maximum
+        ):
+            raise ValueError("possible range must contain the comfortable range")
+        return self
+
+
 class CropEnvironment(StrictCropModel):
-    soil: EnvironmentRange
-    water_access: EnvironmentRange
-    cold: EnvironmentRange
+    soil: EnvironmentSuitability
+    water_access: EnvironmentSuitability
+    cold: EnvironmentSuitability
     seasons: tuple[str, ...] = Field(min_length=1)
 
     @field_validator("seasons")
@@ -60,6 +75,7 @@ class CropDefinition(StrictCropModel):
     id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
     name: str = Field(min_length=1)
     allowed_environment: CropEnvironment
+    growth_days: StrictInt = Field(gt=0)
     base_yield_per_size: float = Field(gt=0.0, allow_inf_nan=False)
     base_quality: float = Field(gt=0.0, le=1.0, allow_inf_nan=False)
     daily_failure_chance: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
@@ -94,8 +110,10 @@ class CropDefinition(StrictCropModel):
 class FarmRules(StrictCropModel):
     size_levels: dict[str, StrictInt]
     minimum_size: StrictInt = Field(gt=0)
+    max_farms_per_location: dict[str, StrictInt]
+    planting_cost_per_size: dict[str, StrictInt]
+    recovery_days: StrictInt = Field(gt=0)
     maximum_quality: float = Field(gt=0.0, le=1.0)
-    minimum_environment_fit: float = Field(ge=0.0, le=1.0)
     fallback_quality_bonus: float = Field(ge=0.0, le=1.0)
     countermeasure_quality_bonus: float = Field(ge=0.0, le=1.0)
     maximum_countermeasure_bonus: float = Field(ge=0.0, le=1.0)
@@ -111,6 +129,15 @@ class FarmRules(StrictCropModel):
             raise ValueError("farm size levels must be unique")
         if any(not label.strip() for label in self.size_levels):
             raise ValueError("farm size labels must be non-empty")
+        if not self.max_farms_per_location or any(
+            not tier.isdigit() or int(tier) < 1 or limit < 0
+            for tier, limit in self.max_farms_per_location.items()
+        ):
+            raise ValueError(
+                "farm limits must map positive settlement tiers to non-negative caps"
+            )
+        if any(not resource.strip() or cost < 0 for resource, cost in self.planting_cost_per_size.items()):
+            raise ValueError("farm planting costs must use resources and non-negative values")
         if self.maximum_countermeasure_bonus < self.countermeasure_quality_bonus:
             raise ValueError(
                 "maximum countermeasure bonus must cover at least one countermeasure"
@@ -120,6 +147,20 @@ class FarmRules(StrictCropModel):
     @property
     def maximum_size(self) -> int:
         return max(self.size_levels.values())
+
+    def max_farms_for_tier(self, tier: int) -> int:
+        try:
+            return self.max_farms_per_location[str(tier)]
+        except KeyError as exc:
+            raise ValueError(
+                f"Farm content has no per-location limit for settlement tier {tier}."
+            ) from exc
+
+    def planting_cost(self, size: int) -> dict[str, int]:
+        return {
+            resource: unit_cost * size
+            for resource, unit_cost in self.planting_cost_per_size.items()
+        }
 
 
 class CropsContent(StrictCropModel):

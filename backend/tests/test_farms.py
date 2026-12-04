@@ -3,6 +3,7 @@ import copy
 import settlement_tick as settlement_tick_module
 from factor_library import get_library
 from crops_content import CropsContent, load_crops_content
+from farm_system import crop_fit
 from plan_features import PlanFeatures
 from simulation_engine import SimulationEngine, StructuredAction
 from world_content import load_world_content
@@ -169,34 +170,52 @@ def test_farm_harvest_responds_to_environment_and_season():
         copy.deepcopy(farm),
         location,
         state,
-        day=2,
+        day=22,
         seed=31,
     )
     summer_harvest = settlement_tick_module.farm_daily_harvest(
         copy.deepcopy(farm),
         location,
         state,
-        day=91,
+        day=111,
         seed=31,
     )
     edge_location = {
         **location,
         "environment": {
-            "soil": 0.25,
-            "water_access": 0.15,
-            "cold": 0.8,
+            "soil": 0.10,
+            "water_access": 0.0,
+            "cold": 1.0,
         },
     }
     edge_harvest = settlement_tick_module.farm_daily_harvest(
         copy.deepcopy(farm),
         edge_location,
         {**state, "locations": [edge_location]},
-        day=2,
+        day=22,
         seed=31,
     )
 
     assert spring_harvest != summer_harvest
     assert spring_harvest > edge_harvest
+
+
+def test_marginal_environment_uses_possible_ranges_and_reduces_fit():
+    crop = load_crops_content().crop_by_id("barley")
+    assert crop is not None
+    comfortable = {"soil": 0.6, "water_access": 0.6, "cold": 0.4}
+    marginal = {"soil": 0.10, "water_access": 0.6, "cold": 0.4}
+    unsuitable = {"soil": 0.09, "water_access": 0.6, "cold": 0.4}
+
+    comfortable_result = crop_fit(crop, comfortable, "spring")
+    marginal_result = crop_fit(crop, marginal, "spring")
+    unsuitable_result = crop_fit(crop, unsuitable, "spring")
+
+    assert comfortable_result == (True, 1.0, None)
+    assert marginal_result[0] is True
+    assert round(marginal_result[1], 6) == 0.15
+    assert unsuitable_result[0] is False
+    assert "soil" in unsuitable_result[2]
 
 
 def test_yield_factors_are_data_driven_and_multiply():
@@ -227,14 +246,14 @@ def test_yield_factors_are_data_driven_and_multiply():
         copy.deepcopy(farm),
         location,
         state,
-        day=2,
+        day=22,
         seed=31,
     )
     tuned = settlement_tick_module.farm_daily_harvest(
         copy.deepcopy(farm),
         location,
         state,
-        day=2,
+        day=22,
         seed=31,
         content=tuned_content,
     )
@@ -260,7 +279,7 @@ def test_daily_harvest_respects_food_cap_and_daily_change_clamp():
     SettlementTick(7, rules="current").advance_days(
         capped_world,
         1,
-        first_day=2,
+        first_day=22,
     )
     assert capped_world.settlements[0]["stores"]["food"] == 80
 
@@ -268,7 +287,7 @@ def test_daily_harvest_respects_food_cap_and_daily_change_clamp():
     SettlementTick(7, rules="current").advance_days(
         clamped_world,
         1,
-        first_day=2,
+        first_day=22,
     )
     food_change = clamped_world.settlements[0]["stores"]["food"] - 20
     assert food_change == (
@@ -321,7 +340,7 @@ def test_factor_library_applies_drought_failure_deterministically():
     SettlementTick(0, rules="current").advance_days(
         world,
         1,
-        first_day=2,
+        first_day=31,
     )
 
     assert world.farms[0]["status"] == "failed"
@@ -421,6 +440,138 @@ def test_multiple_farms_can_share_a_location_with_stable_distinct_ids():
     assert len(second["farms"]) == 2
     assert len({farm["id"] for farm in second["farms"]}) == 2
     assert {farm["location_id"] for farm in second["farms"]} == {"school"}
+
+
+def test_farm_cap_scales_with_settlement_tier():
+    for population, expected_cap in ((6, 2), (50, 4), (120, 6), (220, 8)):
+        state = _world().to_dict()
+        state["settlements"][0]["population"] = population
+        state = WorldState.from_dict(state)
+        engine = SimulationEngine(seed=17)
+
+        for index in range(expected_cap):
+            result = engine.apply(
+                state,
+                _plant_action(action_id=f"cap-{population}-{index}"),
+                rules="current",
+            )
+            assert not result.rejected, result.rejectionReason
+            state = WorldState.from_dict(result.updatedWorldState)
+
+        rejected = engine.apply(
+            state,
+            _plant_action(action_id=f"cap-{population}-over"),
+            rules="current",
+        )
+        assert rejected.rejected is True
+        assert f"at most {expected_cap} farms" in rejected.rejectionReason
+        assert rejected.rollLog == []
+
+
+def test_planting_cost_is_deducted_by_size_and_unaffordable_farm_is_rejected():
+    world = _world(food=20)
+    before_food = world.settlements[0]["stores"]["food"]
+    before_materials = world.settlements[0]["stores"]["building_materials"]
+    planted = _plant(world, action=_plant_action(size="medium"))
+    settlement = planted["settlements"][0]
+
+    assert settlement["stores"]["food"] == before_food - 4
+    assert settlement["stores"]["building_materials"] == before_materials - 2
+
+    poor_world = _world(food=20)
+    poor_world.settlements[0]["stores"]["building_materials"] = 2
+    before_stores = copy.deepcopy(poor_world.settlements[0]["stores"])
+    result = SimulationEngine(seed=31).apply(
+        poor_world,
+        _plant_action(action_id="unaffordable", size="large"),
+        rules="current",
+    )
+
+    assert result.rejected is True
+    assert "Cannot afford farm planting cost" in result.rejectionReason
+    assert "building_materials (need 3, have 2)" in result.rejectionReason
+    assert result.rollLog == []
+    assert result.updatedWorldState["settlements"][0]["stores"] == before_stores
+
+
+def test_growth_delay_and_failed_farm_recovery_are_deterministic():
+    crop_data = load_crops_content().model_dump(mode="json")
+    crop_data["farms"]["recovery_days"] = 3
+    barley = next(crop for crop in crop_data["crops"] if crop["id"] == "barley")
+    barley["daily_failure_chance"] = 0.0
+    tuned_content = CropsContent.model_validate(crop_data)
+    crop = tuned_content.crop_by_id("barley")
+    assert crop is not None
+    farm = {
+        "id": "farm_growth_delay",
+        "location_id": "school",
+        "crop": "barley",
+        "size": 1,
+        "quality": 0.82,
+        "status": "growing",
+        "planted_day": 10,
+    }
+    location = {
+        "id": "school",
+        "environment": {"soil": 0.6, "water_access": 0.8, "cold": 0.3},
+    }
+    state = {"currentDay": 10, "weather": "clear", "locations": [location], "players": []}
+
+    immature_harvest = settlement_tick_module.farm_daily_harvest(
+        copy.deepcopy(farm),
+        location,
+        state,
+        day=10 + crop.growth_days - 1,
+        seed=31,
+        content=tuned_content,
+    )
+    ready_farm = copy.deepcopy(farm)
+    first_harvest = settlement_tick_module.farm_daily_harvest(
+        ready_farm,
+        location,
+        state,
+        day=10 + crop.growth_days,
+        seed=31,
+        content=tuned_content,
+    )
+    repeat_harvest = settlement_tick_module.farm_daily_harvest(
+        copy.deepcopy(farm),
+        location,
+        state,
+        day=10 + crop.growth_days,
+        seed=31,
+        content=tuned_content,
+    )
+
+    failed_farm = {
+        **farm,
+        "id": "farm_recovery",
+        "status": "failed",
+        "failed_day": 40,
+    }
+    during_recovery = settlement_tick_module.farm_daily_harvest(
+        failed_farm,
+        location,
+        state,
+        day=43,
+        seed=31,
+        content=tuned_content,
+    )
+    after_recovery = settlement_tick_module.farm_daily_harvest(
+        failed_farm,
+        location,
+        state,
+        day=44,
+        seed=31,
+        content=tuned_content,
+    )
+
+    assert immature_harvest == 0
+    assert first_harvest == repeat_harvest > 0
+    assert during_recovery == 0
+    assert after_recovery > 0
+    assert failed_farm["status"] == "growing"
+    assert "failed_day" not in failed_farm
 
 
 def test_legacy_tick_does_not_harvest_or_change_farms():
