@@ -1056,7 +1056,7 @@ function _geographyTypeAt(x, y, geography = []){
 // River layer: stamps the water template along the server-generated river path.
 const RIVER_TEMPLATE_URL = "/assets/rivers/river_water.svg";
 const RIVER_TILE_SIZE = 20;
-const RIVER_WIDTH_SCALE = 1;
+const RIVER_WIDTH_SCALE = 0.7;
 
 function buildRiverLayer(NS, svg, geography, gridSize, cellSize){
   const rivers = (geography || []).filter(f => f && f.type === "river" && Array.isArray(f.path) && f.path.length >= 2);
@@ -1553,7 +1553,7 @@ function renderMap(){
         svg.appendChild(marker);
 
         const icon = document.createElementNS(NS, "image");
-        icon.setAttribute("href", `/assets/icons/settlement_tier${tier}.svg`);
+        icon.setAttribute("href", `/assets/icons/settlement_level${tier}.svg`);
         icon.setAttribute("x", x - size / 2);
         icon.setAttribute("y", y - size / 2);
         icon.setAttribute("width", size);
@@ -1561,7 +1561,7 @@ function renderMap(){
         icon.setAttribute("preserveAspectRatio", "xMidYMid meet");
         icon.addEventListener("error", () => icon.remove());
         svg.appendChild(icon);
-      });
+      }); 
     }
   }
 
