@@ -10,8 +10,11 @@ from pathlib import Path
 from typing import Any, Literal
 
 from action_registry import EFFECT_HANDLER_NAMES, EffectRecord, get_live_actions
+from calendar_data import calendar_for_day
 from calendar_data import update_calendar_fields
 from economy import apply_action_yield, cap_resource_stores, get_health_recovery_config
+from crops_content import load_crops_content
+from farm_system import crop_fit, farm_quality, resolve_farm_size, stable_farm_id
 from probability_config import (
     DEFAULT_PLAN_QUALITY,
     PLAN_TIER_SHIFT,
@@ -109,6 +112,7 @@ class SimulationEngine:
         "recruit",
         "send_mission",
         "establish_settlement",
+        "establish_farm",
         "fortify",
         "craft_repair",
         "signal",
@@ -166,6 +170,8 @@ class SimulationEngine:
         if days_since_commitment == pivotal_day and mission_target:
             pivotal_action_type = "send_mission"
             tactical_target = mission_target
+        elif days_since_commitment == pivotal_day and action_type == "infrastructure_investment" and "farm" in focus:
+            pivotal_action_type = "establish_farm"
         elif days_since_commitment == pivotal_day and action_type == "infrastructure_investment" and any(
             keyword in focus for keyword in ("settlement", "found", "establish")
         ):
@@ -225,12 +231,37 @@ class SimulationEngine:
         else:
             tactical_type = pivotal_action_type or "rest"
 
+        parameters: dict[str, Any] = {
+            "autopilot": True,
+            "policy": copy.deepcopy(policy),
+        }
+        if tactical_type == "establish_farm":
+            crop_content = load_crops_content()
+            crop = next(
+                (
+                    candidate for candidate in crop_content.crops
+                    if candidate.id in focus
+                    or candidate.name.casefold() in focus
+                ),
+                None,
+            )
+            if crop is not None:
+                parameters["crop"] = crop.id
+            size = next(
+                (
+                    label for label in crop_content.farms.size_levels
+                    if label in focus
+                ),
+                None,
+            )
+            if size is not None:
+                parameters["size"] = size
         action = StructuredAction(
             actionId=f"autopilot-{actor_id}-{day_index}-{tactical_type}",
             actionType=tactical_type,
             actor=actor_id,
             target=tactical_target,
-            parameters={"autopilot": True, "policy": copy.deepcopy(policy)},
+            parameters=parameters,
             timeCost=0,
             resourceCost={},
         )
@@ -339,7 +370,7 @@ class SimulationEngine:
                 timeCost=definition.time_cost if definition is not None else 1,
             )
 
-        rejection_reason = self._validate_target_entity(state, action)
+        rejection_reason = self._validate_target_entity(state, action, rules)
         if rejection_reason is not None:
             return SimulationResult(
                 actionId=action.actionId,
@@ -363,11 +394,9 @@ class SimulationEngine:
         deterministic_seed = self._stable_seed(action.actionId, action.parameters.get("seed", self.seed))
         rng = deterministic_seed
         policy = action.parameters.get("policy")
-        raw_plan_features = (
-            policy.get("planFeatures")
-            if isinstance(policy, dict)
-            else None
-        )
+        raw_plan_features = action.parameters.get("planFeatures")
+        if raw_plan_features is None and isinstance(policy, dict):
+            raw_plan_features = policy.get("planFeatures")
         plan_features = PlanFeatures.from_untrusted(raw_plan_features)
         chain = run_chain(
             state,
@@ -417,6 +446,12 @@ class SimulationEngine:
             result = self._resolve_registry_action(state, action, rng)
         elif action.actionType == "ambient_noise":
             result = self._empty_result(action, 0, {})
+        elif action.actionType == "establish_farm":
+            result = self._resolve_establish_farm(
+                state,
+                action,
+                plan_features,
+            )
         else:
             result = self._resolve_establish_settlement(state, action, rng, rules)
             if action.actionType == "establish_settlement":
@@ -743,7 +778,7 @@ class SimulationEngine:
         if result.get("physicallyImpossible"):
             return "failure"
 
-        if action.actionType in {"travel", "search", "gather", "build", "reinforce", "rest", "communicate", "negotiate", "trade", "recruit", "send_mission", "establish_settlement"}:
+        if action.actionType in {"travel", "search", "gather", "build", "reinforce", "rest", "communicate", "negotiate", "trade", "recruit", "send_mission", "establish_settlement", "establish_farm"}:
             actor = self._get_player(state, action.actor)
             if actor is None:
                 actor = {"stamina": 50, "health": 100, "stress": 0}
@@ -790,7 +825,14 @@ class SimulationEngine:
 
         return "success"
 
-    def _validate_target_entity(self, state: dict[str, Any], action: StructuredAction) -> str | None:
+    def _validate_target_entity(
+        self,
+        state: dict[str, Any],
+        action: StructuredAction,
+        rules: Literal["legacy", "current"] = "current",
+    ) -> str | None:
+        if action.actionType == "establish_farm":
+            return self._validate_farm_planting(state, action, rules)
         target_entity = action.parameters.get("targetEntity")
         if not isinstance(target_entity, dict):
             return None
@@ -820,6 +862,132 @@ class SimulationEngine:
             if isinstance(name, str) and name.casefold() == entity_name.casefold():
                 return None
         return f"Player {owner} has no known {entity_type} named {entity_name}."
+
+    def _validate_farm_planting(
+        self,
+        state: dict[str, Any],
+        action: StructuredAction,
+        rules: Literal["legacy", "current"],
+    ) -> str | None:
+        if rules == "legacy":
+            return "Farms require current world rules."
+        content = load_crops_content()
+        raw_crop = action.parameters.get("crop")
+        if not isinstance(raw_crop, str) or not raw_crop.strip():
+            return (
+                "Choose a crop from content/crops.json "
+                f"({', '.join(crop.id for crop in content.crops)})."
+            )
+        crop = content.crop_by_id(raw_crop) or content.crop_by_name(raw_crop)
+        if crop is None:
+            return f"Unknown crop {raw_crop!r}; choose a crop listed in crops.json."
+
+        location_id = resolve_location_id(state, action.target)
+        if location_id is None:
+            return f"Unknown farm location: {action.target}."
+        location = self._get_location(state, location_id)
+        if location is None:
+            return f"Unknown farm location: {action.target}."
+        settlements = state.get("settlements", [])
+        if not isinstance(settlements, list) or not any(
+            isinstance(settlement, dict)
+            and settlement.get("location_id", settlement.get("location"))
+            == location_id
+            for settlement in settlements
+        ):
+            return "Establish a settlement at this location before planting a farm."
+
+        season = str(
+            calendar_for_day(int(state.get("currentDay", 1)))["currentSeason"]
+        )
+        fits, _fit_score, reason = crop_fit(
+            crop,
+            location.get("environment"),
+            season,
+            content,
+        )
+        if not fits:
+            return reason or f"{crop.name} is unsuitable for this location."
+        try:
+            resolve_farm_size(action.parameters.get("size"), content)
+        except ValueError as exc:
+            return str(exc)
+        farms = state.get("farms", [])
+        if not isinstance(farms, list):
+            raise ValueError("World farms must be a list.")
+        expected_id = stable_farm_id(
+            self.seed,
+            action.actionId,
+            location_id,
+            crop.id,
+        )
+        if any(
+            isinstance(farm, dict) and farm.get("id") == expected_id
+            for farm in farms
+        ):
+            return f"Farm action {action.actionId!r} has already been applied."
+        return None
+
+    def _resolve_establish_farm(
+        self,
+        state: dict[str, Any],
+        action: StructuredAction,
+        plan_features: PlanFeatures | None,
+    ) -> dict[str, Any]:
+        content = load_crops_content()
+        raw_crop = action.parameters.get("crop")
+        crop = (
+            content.crop_by_id(raw_crop) or content.crop_by_name(raw_crop)
+            if isinstance(raw_crop, str)
+            else None
+        )
+        if crop is None:
+            raise ValueError("Validated farm action lost its crop definition.")
+        location_id = resolve_location_id(state, action.target)
+        if location_id is None:
+            raise ValueError("Validated farm action lost its location.")
+        location = self._get_location(state, location_id)
+        if location is None:
+            raise ValueError("Validated farm action lost its location record.")
+        farms = state.setdefault("farms", [])
+        if not isinstance(farms, list):
+            raise ValueError("World farms must be a list.")
+        farm_id = stable_farm_id(
+            self.seed,
+            action.actionId,
+            location_id,
+            crop.id,
+        )
+        farm = {
+            "id": farm_id,
+            "location_id": location_id,
+            "crop": crop.id,
+            "size": resolve_farm_size(action.parameters.get("size"), content),
+            "quality": farm_quality(crop, plan_features, content),
+            "status": "growing",
+            "planted_day": max(1, int(state.get("currentDay", 1))),
+        }
+        farms.append(farm)
+        return {
+            "timeConsumed": action.timeCost,
+            "resourceChanges": {},
+            "playerStatusChanges": [],
+            "locationChanges": [{
+                "locationId": location_id,
+                "state": "farmed",
+            }],
+            "encounterProbability": 0.0,
+            "factionRelationshipChanges": [],
+            "informationDiscovered": [{
+                "id": farm_id,
+                "content": f"Established a size-{farm['size']} {crop.name} farm.",
+            }],
+            "worldEventsTriggered": [{
+                "type": "farm_established",
+                "farmId": farm_id,
+                "locationId": location_id,
+            }],
+        }
 
     def _stable_seed(self, action_id: str, seed: int) -> int:
         digest = hashlib.sha256(f"{action_id}:{seed}".encode("utf-8")).hexdigest()

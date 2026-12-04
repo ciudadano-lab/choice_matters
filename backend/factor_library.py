@@ -34,7 +34,7 @@ from plan_features import PlanFeatures
 
 
 CONTENT_DIR = Path(__file__).resolve().parent / "content"
-STEP_KINDS = frozenset({"gate", "encounter"})
+STEP_KINDS = frozenset({"gate", "encounter", "farm"})
 _SNAKE_CASE = re.compile(r"^[a-z][a-z0-9_]*$")
 
 
@@ -124,7 +124,7 @@ Calc = Annotated[
 
 
 class AppliesTo(StrictModel):
-    step_kinds: tuple[Literal["gate", "encounter"], ...] = Field(min_length=1)
+    step_kinds: tuple[Literal["gate", "encounter", "farm"], ...] = Field(min_length=1)
     chains: tuple[str, ...] = ()
 
     @model_validator(mode="after")
@@ -305,6 +305,41 @@ def _input_location_danger(
     if ctx.location is None:
         return None
     return _finite_number(ctx.location.get("dangerLevel", 0))
+
+
+def _input_location_environment_value(
+    ctx: InputContext,
+    stat: str,
+) -> float | None:
+    if ctx.location is None:
+        return None
+    environment = ctx.location.get("environment")
+    if not isinstance(environment, dict):
+        return None
+    value = environment.get(stat)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(float(value)):
+        return None
+    return float(value)
+
+
+def _input_location_environment_soil(
+    state: dict[str, Any], action: Any, ctx: InputContext
+) -> float | None:
+    return _input_location_environment_value(ctx, "soil")
+
+
+def _input_location_environment_water_access(
+    state: dict[str, Any], action: Any, ctx: InputContext
+) -> float | None:
+    return _input_location_environment_value(ctx, "water_access")
+
+
+def _input_location_environment_cold(
+    state: dict[str, Any], action: Any, ctx: InputContext
+) -> float | None:
+    return _input_location_environment_value(ctx, "cold")
 
 
 def _input_location_fortified(
@@ -649,6 +684,9 @@ def _input_living_player_count(
 
 INPUT_REGISTRY: Mapping[str, InputFunction] = MappingProxyType({
     "location.dangerLevel": _input_location_danger,
+    "location.environment.soil": _input_location_environment_soil,
+    "location.environment.water_access": _input_location_environment_water_access,
+    "location.environment.cold": _input_location_environment_cold,
     "location.fortified": _input_location_fortified,
     "location.zombiePopulation": _input_zombie_population,
     "clock.hour": _input_clock_hour,
@@ -671,6 +709,9 @@ INPUT_REGISTRY: Mapping[str, InputFunction] = MappingProxyType({
 })
 _NUMERIC_INPUTS = frozenset({
     "location.dangerLevel",
+    "location.environment.soil",
+    "location.environment.water_access",
+    "location.environment.cold",
     "location.fortified",
     "location.zombiePopulation",
     "clock.hour",

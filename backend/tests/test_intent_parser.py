@@ -152,9 +152,25 @@ def test_parser_coverage_matches_current_tactical_taxonomy():
     ("Recruit survivors.", "recruit"),
     ("Send a mission to Player 2.", "send_mission"),
     ("Establish a settlement at the school.", "establish_settlement"),
+    ("Establish a large barley farm at the school.", "establish_farm"),
 ])
 def test_parser_recognizes_each_tactical_action(command, expected_type):
     actions, error = parse_player_intent(command, actor="player_1", world_state=build_world_state())
 
     assert error is None
     assert [action.actionType for action in actions] == [expected_type]
+
+
+def test_farm_parser_extracts_crop_size_and_location():
+    actions, error = parse_player_intent(
+        "Plant a medium rice farm at the school.",
+        actor="player_1",
+        world_state=build_world_state(),
+    )
+
+    assert error is None
+    assert len(actions) == 1
+    assert actions[0].actionType == "establish_farm"
+    assert actions[0].target == "school"
+    assert actions[0].parameters["crop"] == "rice"
+    assert actions[0].parameters["size"] == "medium"

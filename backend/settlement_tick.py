@@ -6,6 +6,7 @@ import math
 from typing import Any, Literal
 
 from economy import get_yield_for_location
+from farm_system import farm_daily_harvest
 from world_content import WorldContent, load_world_content
 from world_state import WorldState, normalize_settlement_record, settlement_tier
 
@@ -178,6 +179,11 @@ class SettlementTick:
             settlement.get("location_id", settlement.get("location")),
         )
         location_type = location.get("type") if location is not None else None
+        farm_food = (
+            self._harvest_farms(world, settlement, location, day)
+            if self.rules_mode == "current" and location is not None
+            else 0
+        )
         location_yield = get_yield_for_location(
             self.rules.daily.production_action,
             location_type,
@@ -204,6 +210,8 @@ class SettlementTick:
                 * self.rules.daily.production_multiplier
                 // self.rules.daily.production_divisor
             )
+            if resource == "food":
+                produced += farm_food
             consumption[resource] = used
             production[resource] = produced
             change = max(
@@ -301,6 +309,39 @@ class SettlementTick:
             },
             "weekly": weekly_changes,
         }
+
+    def _harvest_farms(
+        self,
+        world: WorldState,
+        settlement: dict[str, Any],
+        location: dict[str, Any],
+        day: int,
+    ) -> int:
+        settlement_location_id = settlement.get(
+            "location_id",
+            settlement.get("location"),
+        )
+        farms = [
+            farm
+            for farm in world.farms
+            if isinstance(farm, dict)
+            and farm.get("location_id") == settlement_location_id
+        ]
+        if not farms:
+            return 0
+
+        state = world.to_dict()
+        return sum(
+            farm_daily_harvest(
+                farm,
+                location,
+                state,
+                day=day,
+                seed=self.seed,
+                content=None,
+            )
+            for farm in sorted(farms, key=lambda farm: str(farm.get("id", "")))
+        )
 
     def _decay_player_attention(self, settlement: dict[str, Any]) -> None:
         attention = settlement.get("attention_by_player")

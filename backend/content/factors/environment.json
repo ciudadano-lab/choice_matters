@@ -116,5 +116,85 @@
     "status": "live",
     "source": "human",
     "rules": ["current"]
+  },
+  {
+    "id": "farm_drought",
+    "order": 80,
+    "label": "Low water access",
+    "category": "environment",
+    "kind": "situation",
+    "role": "modifier",
+    "applies_to": {"step_kinds": ["farm"]},
+    "calc": {
+      "type": "threshold",
+      "input": "location.environment.water_access",
+      "op": "lte",
+      "value": 0.2,
+      "delta": 0.08
+    },
+    "explanation": "Limited local water access raises drought risk.",
+    "status": "live",
+    "source": "playtest",
+    "rules": ["current"]
+  },
+  {
+    "id": "farm_frost_cold",
+    "order": 81,
+    "label": "Cold location",
+    "category": "environment",
+    "kind": "situation",
+    "role": "modifier",
+    "applies_to": {"step_kinds": ["farm"]},
+    "calc": {
+      "type": "threshold",
+      "input": "location.environment.cold",
+      "op": "gte",
+      "value": 0.72,
+      "delta": 0.06
+    },
+    "explanation": "A cold local climate raises frost risk.",
+    "status": "live",
+    "source": "playtest",
+    "rules": ["current"]
+  },
+  {
+    "id": "farm_frost_winter",
+    "order": 82,
+    "label": "Winter frost",
+    "category": "environment",
+    "kind": "situation",
+    "role": "modifier",
+    "applies_to": {"step_kinds": ["farm"]},
+    "calc": {
+      "type": "threshold",
+      "input": "calendar.season",
+      "op": "eq",
+      "value": "winter",
+      "delta": 0.04
+    },
+    "explanation": "Winter increases the chance of frost damage.",
+    "status": "live",
+    "source": "playtest",
+    "rules": ["current"]
+  },
+  {
+    "id": "farm_reliable_water",
+    "order": 83,
+    "label": "Reliable water access",
+    "category": "environment",
+    "kind": "situation",
+    "role": "counter",
+    "applies_to": {"step_kinds": ["farm"]},
+    "calc": {
+      "type": "threshold",
+      "input": "location.environment.water_access",
+      "op": "gte",
+      "value": 0.65,
+      "delta": 0.025
+    },
+    "explanation": "Reliable local water access helps protect crops.",
+    "status": "live",
+    "source": "playtest",
+    "rules": ["current"]
   }
 ]

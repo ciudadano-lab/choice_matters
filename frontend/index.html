@@ -572,7 +572,9 @@ function playerName(slot){
   return name ? String(name) : `Survivor ${slot}`;
 }
 
-function settlementTier(population){
+function settlementTier(population, serverTier){
+  const t = Number(serverTier);
+  if(Number.isInteger(t) && t >= 1 && t <= 4) return t;
   if(population <= 30) return 1;
   if(population <= 100) return 2;
   if(population <= 200) return 3;
@@ -1538,7 +1540,7 @@ function renderMap(){
         const y = (gridSize - 1 - Number(coordinates.y)) * cellSize + cellSize / 2;
         if(!Number.isFinite(x) || !Number.isFinite(y)) return;
 
-        const tier = settlementTier(Number(settlement.population || 0));
+        const tier = settlementTier(Number(settlement.population || 0), settlement.tier);
         const size = 4.5 + tier * 0.45;
         const marker = document.createElementNS(NS, "circle");
         marker.setAttribute("cx", x);

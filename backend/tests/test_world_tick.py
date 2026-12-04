@@ -21,6 +21,7 @@ TACTICAL_POLICY_CASES = [
     ({"actionType": "diplomatic_stance", "stance": "alliance"}, "negotiate"),
     ({"actionType": "diplomatic_stance", "stance": "trade resources"}, "trade"),
     ({"actionType": "infrastructure_investment", "focus": "found a settlement", "pivotalTiming": "immediate"}, "establish_settlement"),
+    ({"actionType": "infrastructure_investment", "focus": "establish a barley farm", "pivotalTiming": "immediate"}, "establish_farm"),
     ({"actionType": "infrastructure_investment", "focus": "fortify the shelter"}, "fortify"),
     ({"actionType": "infrastructure_investment", "focus": "defend the shelter"}, "reinforce"),
     ({"actionType": "infrastructure_investment", "focus": "build a workshop"}, "build"),

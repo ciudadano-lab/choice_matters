@@ -1,0 +1,13 @@
+{
+  "id": "establish_farm",
+  "action_type": "establish_farm",
+  "label": "Establish farm",
+  "category": "tactical",
+  "chain_template": "noticed_chain",
+  "time_cost": 2,
+  "required_inputs": ["location", "crop"],
+  "effects": [],
+  "status": "live",
+  "source": "playtest",
+  "notes": "Plant a content-defined crop at a settled location."
+}

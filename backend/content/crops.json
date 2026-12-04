@@ -1,0 +1,90 @@
+{
+  "farms": {
+    "size_levels": {
+      "small": 1,
+      "medium": 2,
+      "large": 3
+    },
+    "minimum_size": 1,
+    "maximum_quality": 1.0,
+    "minimum_environment_fit": 0.5,
+    "fallback_quality_bonus": 0.08,
+    "countermeasure_quality_bonus": 0.04,
+    "maximum_countermeasure_bonus": 0.12,
+    "planned_tools_quality_bonus": 0.08,
+    "planned_tool_terms": ["seed", "seeds", "fertilizer", "fertiliser", "hoe", "irrigation"]
+  },
+  "crops": [
+    {
+      "id": "barley",
+      "name": "Barley",
+      "allowed_environment": {
+        "soil": {"minimum": 0.25, "maximum": 1.0},
+        "water_access": {"minimum": 0.15, "maximum": 1.0},
+        "cold": {"minimum": 0.0, "maximum": 0.8},
+        "seasons": ["spring", "summer", "fall", "winter"]
+      },
+      "base_yield_per_size": 1.0,
+      "base_quality": 0.82,
+      "daily_failure_chance": 0.002,
+      "season_yield_multipliers": {
+        "spring": 1.0,
+        "summer": 0.9,
+        "fall": 0.95,
+        "winter": 0.4
+      },
+      "yield_factors": [
+        {"id": "size", "source": "size", "multiplier": 1.0},
+        {"id": "quality", "source": "quality", "multiplier": 1.0},
+        {"id": "season", "source": "season", "multiplier": 1.0},
+        {"id": "environment_fit", "source": "environment_fit", "multiplier": 1.0}
+      ]
+    },
+    {
+      "id": "beans",
+      "name": "Beans",
+      "allowed_environment": {
+        "soil": {"minimum": 0.35, "maximum": 1.0},
+        "water_access": {"minimum": 0.25, "maximum": 1.0},
+        "cold": {"minimum": 0.0, "maximum": 0.65},
+        "seasons": ["spring", "summer"]
+      },
+      "base_yield_per_size": 0.9,
+      "base_quality": 0.86,
+      "daily_failure_chance": 0.003,
+      "season_yield_multipliers": {
+        "spring": 1.0,
+        "summer": 1.05
+      },
+      "yield_factors": [
+        {"id": "size", "source": "size", "multiplier": 1.0},
+        {"id": "quality", "source": "quality", "multiplier": 1.0},
+        {"id": "season", "source": "season", "multiplier": 1.0},
+        {"id": "environment_fit", "source": "environment_fit", "multiplier": 1.0}
+      ]
+    },
+    {
+      "id": "rice",
+      "name": "Rice",
+      "allowed_environment": {
+        "soil": {"minimum": 0.4, "maximum": 1.0},
+        "water_access": {"minimum": 0.68, "maximum": 1.0},
+        "cold": {"minimum": 0.0, "maximum": 0.55},
+        "seasons": ["spring", "summer"]
+      },
+      "base_yield_per_size": 1.1,
+      "base_quality": 0.8,
+      "daily_failure_chance": 0.004,
+      "season_yield_multipliers": {
+        "spring": 0.95,
+        "summer": 1.1
+      },
+      "yield_factors": [
+        {"id": "size", "source": "size", "multiplier": 1.0},
+        {"id": "quality", "source": "quality", "multiplier": 1.0},
+        {"id": "season", "source": "season", "multiplier": 1.0},
+        {"id": "environment_fit", "source": "environment_fit", "multiplier": 1.0}
+      ]
+    }
+  ]
+}

@@ -11,6 +11,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from game_data import TACTICAL_ACTION_TYPES
+from crops_content import load_crops_content
 from location_lookup import resolve_location_id
 from simulation_engine import StructuredAction
 from world_state import WorldState
@@ -44,6 +45,11 @@ class IntentParser:
             "recruit": re.compile(r"\brecruit\b|\bconvince\b", re.IGNORECASE),
             "send_mission": re.compile(r"\bsend\b.*\bplayer\b|\bassign\b.*\bmission\b", re.IGNORECASE),
             "establish_settlement": re.compile(r"\bestablish\b.*\bsettlement\b|\bfound\b.*\bsettlement\b", re.IGNORECASE),
+            "establish_farm": re.compile(
+                r"\b(?:establish|start|create|build)\b.*\bfarm\b"
+                r"|\bplant\b.*\b(?:barley|beans|rice)\b",
+                re.IGNORECASE,
+            ),
         }
 
     def parse(self, text: str, *, actor: str, world_state: WorldState | dict[str, Any]) -> ParsedIntent:
@@ -135,6 +141,7 @@ class IntentParser:
     # the style of the reinforce/search handling above: a default target,
     # whether the target must be a real location id, and the flavor cost.
     _GENERIC_ACTION_CONFIG: dict[str, dict[str, Any]] = {
+        "establish_farm": {"default_target": "school", "needs_location": True, "timeCost": 2, "resourceCost": {}, "risks": ["exposure"], "prerequisites": ["can_farm"]},
         "travel": {"default_target": "school", "needs_location": True, "timeCost": 2, "resourceCost": {}, "risks": ["zombie_encounter"], "prerequisites": ["can_travel"]},
         "scavenge": {"default_target": "supermarket", "needs_location": True, "timeCost": 1, "resourceCost": {}, "risks": ["zombie_encounter"], "prerequisites": []},
         "gather": {"default_target": "supermarket", "needs_location": False, "timeCost": 1, "resourceCost": {}, "risks": ["exposure"], "prerequisites": []},
@@ -155,29 +162,92 @@ class IntentParser:
             if not self._action_patterns[action_type].search(clause_lower):
                 continue
 
-            if action_type == "send_mission":
+            if action_type == "establish_farm":
+                target = self._extract_farm_target(
+                    clause,
+                    world_state,
+                    config["default_target"],
+                )
+            elif action_type == "send_mission":
                 target = self._extract_target_player(clause) or config["default_target"]
             else:
                 target = self._extract_target(clause, default=config["default_target"])
+
+            parameters: dict[str, Any] = {"target": target}
+            if action_type == "establish_farm":
+                parameters["crop"] = self._extract_farm_crop(clause)
+                size = next(
+                    (
+                        word
+                        for word in load_crops_content().farms.size_levels
+                        if re.search(rf"\b{re.escape(word)}\b", clause_lower)
+                    ),
+                    None,
+                )
+                if size is not None:
+                    parameters["size"] = size
 
             if config["needs_location"] and not self._has_location(world_state, target):
                 # Rather than hard-failing the whole command, fall back to
                 # the default target so an unrecognized location phrase
                 # doesn't silently drop the action.
                 target = config["default_target"] if self._has_location(world_state, config["default_target"]) else target
+                parameters["target"] = target
 
             return StructuredAction(
                 actionId=f"{action_type}-{next_index}",
                 actionType=action_type,
                 actor=actor,
                 target=target,
-                parameters={"target": target},
+                parameters=parameters,
                 timeCost=config["timeCost"],
                 resourceCost=dict(config["resourceCost"]),
                 risks=list(config["risks"]),
                 prerequisites=list(config["prerequisites"]),
             )
         return None
+
+    def _extract_farm_crop(self, text: str) -> str | None:
+        normalized = text.casefold()
+        for crop in load_crops_content().crops:
+            names = (crop.id.replace("_", " "), crop.name.casefold())
+            if any(
+                re.search(rf"\b{re.escape(name)}\b", normalized)
+                for name in names
+            ):
+                return crop.id
+        return None
+
+    def _extract_farm_target(
+        self,
+        text: str,
+        world_state: dict[str, Any],
+        default: str,
+    ) -> str:
+        locations = world_state.get("locations", [])
+        if isinstance(locations, dict):
+            records = [
+                {"id": location_id, **location}
+                for location_id, location in locations.items()
+                if isinstance(location, dict)
+            ]
+        elif isinstance(locations, list):
+            records = [location for location in locations if isinstance(location, dict)]
+        else:
+            records = []
+        candidates: list[tuple[int, str]] = []
+        lowered = text.casefold()
+        for location in records:
+            location_id = location.get("id")
+            if not isinstance(location_id, str):
+                continue
+            aliases = (location_id.replace("_", " "), location.get("name"))
+            for alias in aliases:
+                if isinstance(alias, str) and alias.strip():
+                    normalized = alias.strip().casefold()
+                    if re.search(rf"\b{re.escape(normalized)}\b", lowered):
+                        candidates.append((len(normalized), location_id))
+        return max(candidates, default=(0, default))[1]
 
     def _extract_target_player(self, text: str) -> str | None:
         match = re.search(r"player\s*#?\s*(\d+)", text, re.IGNORECASE)

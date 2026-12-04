@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import math
 import random
 from dataclasses import dataclass, field
 from typing import Any
@@ -123,6 +124,42 @@ def normalize_settlement_record(
         for resource, threshold in defaults.needs_thresholds.items()
         if stores.get(resource, 0) <= threshold
     )
+    return normalized
+
+
+def normalize_farm_record(farm: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(farm, dict):
+        raise ValueError("Farm records must be objects.")
+    normalized = copy.deepcopy(farm)
+    farm_id = normalized.get("id")
+    location_id = normalized.get("location_id")
+    crop = normalized.get("crop")
+    if not isinstance(farm_id, str) or not farm_id.strip():
+        raise ValueError("Farm records require a non-empty id.")
+    if not isinstance(location_id, str) or not location_id.strip():
+        raise ValueError(f"Farm {farm_id!r} requires a location_id.")
+    if not isinstance(crop, str) or not crop.strip():
+        raise ValueError(f"Farm {farm_id!r} requires a crop id.")
+    try:
+        size = int(normalized.get("size", 1))
+        quality = float(normalized.get("quality", 0.5))
+        planted_day = int(normalized.get("planted_day", 1))
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Farm {farm_id!r} has invalid numeric fields.") from exc
+    if size < 1 or planted_day < 1 or not math.isfinite(quality):
+        raise ValueError(f"Farm {farm_id!r} has invalid numeric fields.")
+    status = normalized.get("status", "growing")
+    if status not in {"growing", "dormant", "failed"}:
+        raise ValueError(f"Farm {farm_id!r} has invalid status {status!r}.")
+    normalized.update({
+        "id": farm_id,
+        "location_id": location_id,
+        "crop": crop,
+        "size": size,
+        "quality": max(0.0, min(1.0, quality)),
+        "status": status,
+        "planted_day": planted_day,
+    })
     return normalized
 
 
@@ -1672,6 +1709,7 @@ class WorldState:
     players: list[dict[str, Any]] = field(default_factory=list)
     factions: list[dict[str, Any]] = field(default_factory=list)
     settlements: list[dict[str, Any]] = field(default_factory=list)
+    farms: list[dict[str, Any]] = field(default_factory=list)
     npcs: dict[str, dict[str, Any]] = field(default_factory=dict)
     resources: dict[str, Any] = field(default_factory=dict)
     activeEvents: list[dict[str, Any]] = field(default_factory=list)
@@ -1780,6 +1818,10 @@ class WorldState:
                 else item
                 for item in _coerce_list(raw.get("settlements"), [])
             ],
+            farms=[
+                normalize_farm_record(item)
+                for item in _coerce_list(raw.get("farms"), [])
+            ],
             npcs={
                 str(npc_id): copy.deepcopy(npc)
                 for npc_id, npc in _coerce_dict(raw.get("npcs"), {}).items()
@@ -1839,6 +1881,7 @@ class WorldState:
             "players": copy.deepcopy(self.players),
             "factions": copy.deepcopy(self.factions),
             "settlements": copy.deepcopy(self.settlements),
+            "farms": copy.deepcopy(self.farms),
             "npcs": copy.deepcopy(self.npcs),
             "resources": copy.deepcopy(self.resources),
             "activeEvents": copy.deepcopy(self.activeEvents),
