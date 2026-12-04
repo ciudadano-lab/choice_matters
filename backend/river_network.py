@@ -46,6 +46,66 @@ def _adjacent_cells(cell: Cell, grid_size: int) -> set[Cell]:
     }
 
 
+def _cells_at_distance(
+    cell: Cell,
+    distance: int,
+    grid_size: int,
+    blocked: set[Cell],
+) -> set[Cell]:
+    x, y = cell
+    return {
+        (candidate_x, candidate_y)
+        for candidate_y in range(max(0, y - distance), min(grid_size, y + distance + 1))
+        for candidate_x in range(max(0, x - distance), min(grid_size, x + distance + 1))
+        if abs(candidate_x - x) + abs(candidate_y - y) == distance
+        and (candidate_x, candidate_y) not in blocked
+    }
+
+
+def _fallback_path(
+    starts: set[Cell],
+    ends: set[Cell],
+    blocked: set[Cell],
+    seed: int,
+    grid_size: int,
+) -> list[Cell] | None:
+    ordered_starts = sorted(
+        starts - blocked,
+        key=lambda cell: _stable_hash(f"{seed}:fallback-start:{cell[0]}:{cell[1]}"),
+    )
+    targets = ends - blocked
+    for start in ordered_starts:
+        pending = [start]
+        previous: dict[Cell, Cell | None] = {start: None}
+        target = None
+        cursor = 0
+        while cursor < len(pending):
+            current = pending[cursor]
+            cursor += 1
+            if current in targets:
+                target = current
+                break
+            for dx, dy in _NEIGHBORS:
+                neighbor = (current[0] + dx, current[1] + dy)
+                if (
+                    _in_bounds(neighbor, grid_size)
+                    and neighbor not in blocked
+                    and neighbor not in previous
+                ):
+                    previous[neighbor] = current
+                    pending.append(neighbor)
+        if target is None:
+            continue
+        path = []
+        current = target
+        while current is not None:
+            path.append(current)
+            current = previous[current]
+        path.reverse()
+        return path
+    return None
+
+
 def _route_cells(
     start: Cell,
     goals: set[Cell],
@@ -154,6 +214,7 @@ def _feature(
     cells: list[Cell],
     seed: int,
     river_rules: Mapping[str, Any],
+    warnings: list[str] | None = None,
 ) -> dict[str, Any]:
     return {
         "type": "river",
@@ -168,6 +229,7 @@ def _feature(
         ),
         "cells": [[x, y] for x, y in cells],
         "bridges": [],
+        "riverWarnings": list(warnings or []),
     }
 
 
@@ -242,9 +304,12 @@ def generate_river_features(
     by_id, coordinates = _location_data(locations, grid_size)
 
     blocked = set(coordinates.values())
-    for x, y in coordinates.values():
-        if y > 0:
-            blocked.add((x, y - 1))
+    gate_cells = {
+        (x, y - 1)
+        for x, y in coordinates.values()
+        if y > 0
+    }
+    blocked.update(gate_cells)
 
     horizontal = _hash_index(seed, "river-edge-axis", 2) == 0
     if horizontal:
@@ -258,8 +323,28 @@ def generate_river_features(
 
     starts = sorted(start_edge - blocked)
     ends = sorted(end_edge - blocked)
+    warnings: list[str] = []
     if not starts or not ends:
-        raise ValueError("River has no free start or end cell on opposing map edges")
+        warnings.append(
+            "Primary river routing failed: no free opposing edge cell; "
+            "used a deterministic fallback route"
+        )
+        fallback = _fallback_path(
+            start_edge,
+            end_edge,
+            blocked,
+            seed,
+            grid_size,
+        )
+        main_river = _feature(
+            "river_main",
+            "Ashen River",
+            fallback or [],
+            seed,
+            river_rules,
+            warnings,
+        )
+        return [main_river]
     current = starts[_hash_index(seed, "river-start-cell", len(starts))]
     river_cells = [current]
 
@@ -282,9 +367,18 @@ def generate_river_features(
         location_cell = coordinates[location["id"]]
         candidates = _adjacent_cells(location_cell, grid_size) - blocked
         if not candidates:
-            raise ValueError(
-                f"River waypoint {location['id']!r} has no free adjacent cell"
+            candidates = _cells_at_distance(
+                location_cell,
+                2,
+                grid_size,
+                blocked,
             )
+        if not candidates:
+            warnings.append(
+                f"Skipped required river waypoint {location['id']!r}: "
+                "no free cell at distance 1 or 2"
+            )
+            continue
         waypoint_records.append(
             (location_cell, location["id"], candidates, True)
         )
@@ -315,8 +409,9 @@ def generate_river_features(
         )
         if segment is None:
             if required:
-                raise ValueError(
-                    f"Could not route river through waypoint {location_id!r}"
+                warnings.append(
+                    f"Skipped required river waypoint {location_id!r}: "
+                    "no route found"
                 )
             continue
         _append_segment(river_cells, segment)
@@ -342,8 +437,19 @@ def generate_river_features(
         if final_segment is not None:
             break
     if final_segment is None:
-        raise ValueError("Could not route river to the opposite map edge")
-    _append_segment(river_cells, final_segment)
+        warnings.append(
+            "Primary river routing failed; used a deterministic fallback route"
+        )
+        fallback = _fallback_path(
+            start_edge,
+            end_edge,
+            blocked,
+            seed,
+            grid_size,
+        )
+        river_cells = fallback or []
+    else:
+        _append_segment(river_cells, final_segment)
 
     rivers = [
         _feature(
@@ -352,6 +458,7 @@ def generate_river_features(
             river_cells,
             seed,
             river_rules,
+            warnings,
         )
     ]
     tributary = _tributary_cells(

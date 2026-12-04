@@ -1,8 +1,25 @@
 import copy
 
+import road_network as road_routes
 from game_data import fresh_room_state
 from simulation_engine import StructuredAction, SimulationEngine
 from world_state import LOCATION_RESOURCE_PROFILES, WorldState, _assign_coordinates, _make_location, _generate_districts, generate_initial_world_state, materialize_poi, settlement_tier
+
+
+def _location_ids_are_connected(network, location_ids):
+    neighbors = {location_id: set() for location_id in location_ids}
+    for link in network["links"]:
+        neighbors[link["from"]].add(link["to"])
+        neighbors[link["to"]].add(link["from"])
+    reached = set()
+    pending = [min(location_ids)]
+    while pending:
+        location_id = pending.pop()
+        if location_id in reached:
+            continue
+        reached.add(location_id)
+        pending.extend(neighbors[location_id] - reached)
+    return reached == location_ids
 
 
 def test_generate_initial_world_state_has_three_layers():
@@ -99,14 +116,12 @@ def test_generated_river_is_seeded_clear_of_locations_and_has_required_waypoints
     ]
     assert bridge_nodes
     for node in road_network["nodes"]:
-        cell = (
-            min(node["i"] // subdiv, world.cityLayout["gridSize"] - 1),
-            min(node["j"] // subdiv, world.cityLayout["gridSize"] - 1),
+        cells = road_routes._node_cells(
+            (node["i"], node["j"]),
+            world.cityLayout["gridSize"],
+            subdiv,
         )
-        if cell in river_cells:
-            assert node.get("bridge") is True
-        else:
-            assert "bridge" not in node
+        assert bool(cells & river_cells) == (node.get("bridge") is True)
     assert road_network["bridges"]
     assert river["bridges"]
     recorded_bridge_cells = {
@@ -116,11 +131,12 @@ def test_generated_river_is_seeded_clear_of_locations_and_has_required_waypoints
         for bridge in feature.get("bridges", [])
     }
     for node in bridge_nodes:
-        cell = (
-            min(node["i"] // subdiv, world.cityLayout["gridSize"] - 1),
-            min(node["j"] // subdiv, world.cityLayout["gridSize"] - 1),
+        node_cells = road_routes._node_cells(
+            (node["i"], node["j"]),
+            world.cityLayout["gridSize"],
+            subdiv,
         )
-        assert cell in recorded_bridge_cells
+        assert node_cells & river_cells <= recorded_bridge_cells
     location_ids = {location["id"] for location in world.locations}
     adjacent = {location_id: set() for location_id in location_ids}
     for link in road_network["links"]:
@@ -135,6 +151,90 @@ def test_generated_river_is_seeded_clear_of_locations_and_has_required_waypoints
         reached.add(location_id)
         pending.extend(adjacent[location_id] - reached)
     assert reached == location_ids
+
+
+def test_generated_worlds_are_robust_and_river_roads_cross_cleanly_for_200_seeds():
+    for seed in range(1, 201):
+        world = generate_initial_world_state([], seed=seed)
+        river_cells = {
+            tuple(cell)
+            for feature in world.geography
+            if feature.get("type") == "river"
+            for cell in feature.get("cells", [])
+        }
+        location_cells = {
+            (
+                location["coordinates"]["x"],
+                location["coordinates"]["y"],
+            )
+            for location in world.locations
+        }
+        assert not river_cells & location_cells, f"seed {seed} overlaps a location"
+
+        network = world.cityLayout["roadNetwork"]
+        location_ids = {location["id"] for location in world.locations}
+        assert _location_ids_are_connected(network, location_ids), (
+            f"seed {seed} has disconnected locations"
+        )
+
+        if seed > 40:
+            continue
+
+        grid_size = world.cityLayout["gridSize"]
+        subdiv = network["subdiv"]
+        for node in network["nodes"]:
+            node_cells = road_routes._node_cells(
+                (node["i"], node["j"]),
+                grid_size,
+                subdiv,
+            )
+            assert bool(node_cells & river_cells) == (node.get("bridge") is True), (
+                f"seed {seed} has an incorrectly flagged bridge node {node}"
+            )
+
+        river_tangents = road_routes._river_tangents(
+            [
+                [tuple(cell) for cell in path]
+                for path in network["riverPaths"]
+            ],
+            river_cells,
+        )
+        for link in network["links"]:
+            crossing_direction = None
+            crossed_cells = set()
+            for start, end in zip(link["path"], link["path"][1:]):
+                start_node = (start[0], start[1])
+                end_node = (end[0], end[1])
+                edge_cells = road_routes._edge_cells(
+                    start_node,
+                    end_node,
+                    grid_size,
+                    subdiv,
+                ) & river_cells
+                if not edge_cells:
+                    crossing_direction = None
+                    crossed_cells.clear()
+                    continue
+
+                direction = road_routes.DIRECTION_INDEX[
+                    (end_node[0] - start_node[0], end_node[1] - start_node[1])
+                ]
+                if crossing_direction is None:
+                    if direction not in road_routes._perpendicular_directions(
+                        edge_cells,
+                        river_tangents,
+                    ):
+                        continue
+                    crossing_direction = direction
+                else:
+                    assert direction == crossing_direction, (
+                        f"seed {seed} turns while crossing the river"
+                    )
+
+                crossed_cells.update(edge_cells)
+                assert len(crossed_cells) <= 2, (
+                    f"seed {seed} crosses more than two consecutive river cells"
+                )
 
 
 def test_old_world_normalization_migrates_river_without_moving_locations():

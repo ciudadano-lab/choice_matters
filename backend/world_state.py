@@ -10,7 +10,7 @@ from calendar_data import calendar_for_day
 from environment_content import load_environment_content
 from environment_profiles import apply_environment_profiles
 from river_network import generate_river_features
-from road_network import attach_location, generate_road_network
+from road_network import _node_cells, attach_location, generate_road_network
 from economy import get_starting_resources
 from world_content import WorldContent, load_world_content
 
@@ -590,10 +590,9 @@ def _sync_river_bridges(
     for node in road_network.get("nodes", []):
         if not isinstance(node, dict) or node.get("bridge") is not True:
             continue
-        bridge_cells.add((
-            min(int(node["i"]) // subdiv, grid_size - 1),
-            min(int(node["j"]) // subdiv, grid_size - 1),
-        ))
+        bridge_cells.update(
+            _node_cells((int(node["i"]), int(node["j"])), grid_size, subdiv)
+        )
     for feature in geography:
         if feature.get("type") != "river":
             continue
@@ -686,8 +685,22 @@ def _ensure_river_and_environment(world_state: "WorldState") -> bool:
         changed = True
 
     rivers = _river_cell_set(world_state.geography)
+    river_paths = [
+        [
+            (cell[0], cell[1])
+            for cell in feature.get("cells", [])
+            if isinstance(cell, list) and len(cell) == 2
+        ]
+        for feature in world_state.geography
+        if feature.get("type") == "river"
+    ]
     road_network = world_state.cityLayout.get("roadNetwork")
     if world_state.locations and _has_grid_locations(world_state.locations, grid):
+        stored_river_paths = [
+            [tuple(cell) for cell in path]
+            for path in road_network.get("riverPaths", [])
+            if isinstance(path, list)
+        ] if isinstance(road_network, dict) else []
         if (
             not isinstance(road_network, dict)
             or road_network.get("version") != 3
@@ -697,6 +710,7 @@ def _ensure_river_and_environment(world_state: "WorldState") -> bool:
                 if isinstance(cell, list) and len(cell) == 2
             }
             != rivers
+            or stored_river_paths != river_paths
         ):
             road_network = generate_road_network(
                 world_state.locations,
@@ -704,6 +718,7 @@ def _ensure_river_and_environment(world_state: "WorldState") -> bool:
                 grid,
                 river_cells=rivers,
                 river_crossing_cost=environment_content.river.road_crossing_cost,
+                river_paths=river_paths,
             )
             road_network["riverCrossingCost"] = (
                 environment_content.river.road_crossing_cost
@@ -1286,6 +1301,11 @@ def _append_materialized_location(
     if isinstance(world_state, dict):
         city_layout = world_state["cityLayout"]
         locations = world_state["locations"]
+    geography = (
+        world_state.geography
+        if isinstance(world_state, WorldState)
+        else world_state.get("geography", [])
+    )
     attach_location(
         road_network,
         location,
@@ -1298,13 +1318,17 @@ def _append_materialized_location(
             if isinstance(cell, list) and len(cell) == 2
         },
         river_crossing_cost=float(road_network.get("riverCrossingCost", 0.0)),
+        river_paths=[
+            [
+                (cell[0], cell[1])
+                for cell in feature.get("cells", [])
+                if isinstance(cell, list) and len(cell) == 2
+            ]
+            for feature in geography
+            if feature.get("type") == "river"
+        ],
     )
     locations.append(location)
-    geography = (
-        world_state.geography
-        if isinstance(world_state, WorldState)
-        else world_state.get("geography", [])
-    )
     apply_environment_profiles(
         city_layout.get("districts", []),
         locations,
@@ -1454,6 +1478,14 @@ def generate_initial_world_state(players: list[dict[str, Any]], seed: int) -> Wo
         GRID_SIZE,
         river_cells=river_cells,
         river_crossing_cost=environment_content.river.road_crossing_cost,
+        river_paths=[
+            [
+                (cell[0], cell[1])
+                for cell in feature.get("cells", [])
+                if isinstance(cell, list) and len(cell) == 2
+            ]
+            for feature in river_features
+        ],
     )
     world.cityLayout["roadNetwork"]["riverCrossingCost"] = (
         environment_content.river.road_crossing_cost

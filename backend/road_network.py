@@ -38,6 +38,7 @@ _TILE_BY_POPCOUNT = {
 
 Node = tuple[int, int]
 Edge = tuple[Node, Node]
+Cell = tuple[int, int]
 
 
 def rotate_mask(mask: int, turns: int) -> int:
@@ -192,6 +193,105 @@ def _neighbors(node: Node, lattice_size: int, subdiv: int):
             yield neighbor
 
 
+def _node_cells(
+    node: Node,
+    grid_size: int,
+    subdiv: int,
+) -> set[Cell]:
+    def indices(position: int) -> tuple[int, ...]:
+        cell_index = position // subdiv
+        if position % subdiv == 0:
+            return tuple(
+                index
+                for index in (cell_index - 1, cell_index)
+                if 0 <= index < grid_size
+            )
+        return (cell_index,) if cell_index < grid_size else ()
+
+    return {
+        (cell_x, cell_y)
+        for cell_x in indices(node[0])
+        for cell_y in indices(node[1])
+    }
+
+
+def _edge_cells(
+    start: Node,
+    end: Node,
+    grid_size: int,
+    subdiv: int,
+) -> set[Cell]:
+    def indices(position_twice: int) -> tuple[int, ...]:
+        cell_index, remainder = divmod(position_twice, subdiv * 2)
+        if remainder == 0:
+            return tuple(
+                index
+                for index in (cell_index - 1, cell_index)
+                if 0 <= index < grid_size
+            )
+        return (cell_index,) if cell_index < grid_size else ()
+
+    return {
+        (cell_x, cell_y)
+        for cell_x in indices(start[0] + end[0])
+        for cell_y in indices(start[1] + end[1])
+    }
+
+
+def _river_tangents(
+    river_paths: list[list[Cell]] | None,
+    river_cells: set[Cell],
+) -> dict[Cell, tuple[tuple[int, int], ...]]:
+    tangents: dict[Cell, set[tuple[int, int]]] = {}
+    for path in river_paths or []:
+        cells = [cell for cell in path if cell in river_cells]
+        for index, cell in enumerate(cells):
+            neighbors = []
+            if index > 0:
+                neighbors.append(cells[index - 1])
+            if index + 1 < len(cells):
+                neighbors.append(cells[index + 1])
+            for neighbor in neighbors:
+                tangent = (cell[0] - neighbor[0], cell[1] - neighbor[1])
+                if tangent != (0, 0):
+                    tangents.setdefault(cell, set()).add(tangent)
+
+    for cell in sorted(river_cells - tangents.keys()):
+        neighboring = [
+            neighbor
+            for neighbor in sorted(river_cells)
+            if max(abs(neighbor[0] - cell[0]), abs(neighbor[1] - cell[1])) == 1
+            and neighbor != cell
+        ]
+        for neighbor in neighboring:
+            tangents.setdefault(cell, set()).add(
+                (cell[0] - neighbor[0], cell[1] - neighbor[1])
+            )
+    return {
+        cell: tuple(sorted(cell_tangents))
+        for cell, cell_tangents in tangents.items()
+    }
+
+
+def _perpendicular_directions(
+    cells: set[Cell],
+    river_tangents: dict[Cell, tuple[tuple[int, int], ...]],
+) -> set[int]:
+    tangents = [
+        tangent
+        for cell in sorted(cells)
+        for tangent in river_tangents.get(cell, ())
+    ]
+    if not tangents:
+        return set(range(len(DIRECTIONS)))
+    scores = {
+        index: min(abs(di * tx + dj * ty) for tx, ty in tangents)
+        for index, (di, dj, _) in enumerate(DIRECTIONS)
+    }
+    best = min(scores.values())
+    return {index for index, score in scores.items() if score == best}
+
+
 def _route(
     source: Node,
     target: Node,
@@ -201,14 +301,30 @@ def _route(
     subdiv: int,
     river_cells: set[tuple[int, int]] | None = None,
     river_crossing_cost: float = 0.0,
+    river_tangents: dict[Cell, tuple[tuple[int, int], ...]] | None = None,
 ) -> list[Node]:
     serial = count()
-    distances: dict[tuple[int, int, int], float] = {}
-    predecessors: dict[tuple[int, int, int], tuple[int, int, int]] = {}
-    queue: list[tuple[float, int, tuple[int, int, int]]] = []
+    grid_size = lattice_size // subdiv
+    active_river_cells = river_cells or set()
+    tangents = river_tangents or _river_tangents(None, active_river_cells)
+    source_river_cells = _node_cells(source, grid_size, subdiv) & active_river_cells
+    initial_state = (
+        source[0],
+        source[1],
+        -1,
+        -1,
+        tuple(sorted(source_river_cells)),
+    )
+    distances: dict[tuple[int, int, int, int, tuple[Cell, ...]], float] = {}
+    predecessors: dict[
+        tuple[int, int, int, int, tuple[Cell, ...]],
+        tuple[int, int, int, int, tuple[Cell, ...]],
+    ] = {}
+    queue: list[
+        tuple[float, int, tuple[int, int, int, int, tuple[Cell, ...]]]
+    ] = []
     jitter_cache: dict[Edge, float] = {}
 
-    initial_state = (source[0], source[1], -1)
     distances[initial_state] = 0.0
     heapq.heappush(queue, (0.0, next(serial), initial_state))
 
@@ -223,28 +339,55 @@ def _route(
             break
 
         previous_direction = state[2]
+        crossing_direction = state[3]
+        crossed_cells = set(state[4])
+        node_river_cells = _node_cells(node, grid_size, subdiv) & active_river_cells
         for neighbor in _neighbors(node, lattice_size, subdiv):
             direction = DIRECTION_INDEX[(neighbor[0] - node[0], neighbor[1] - node[1])]
+            neighbor_river_cells = (
+                _node_cells(neighbor, grid_size, subdiv) & active_river_cells
+            )
+            edge_river_cells = (
+                _edge_cells(node, neighbor, grid_size, subdiv)
+                & active_river_cells
+            )
+            if (
+                edge_river_cells
+                and crossing_direction == -1
+                and direction
+                not in _perpendicular_directions(edge_river_cells, tangents)
+            ):
+                edge_river_cells = set()
+            if (
+                edge_river_cells
+                and crossing_direction != -1
+                and direction != crossing_direction
+            ):
+                continue
+            next_crossing_direction = -1
+            next_crossed_cells: set[Cell] = set()
+            if edge_river_cells:
+                next_crossing_direction = direction
+                next_crossed_cells = crossed_cells | edge_river_cells
+            if len(next_crossed_cells) > 2:
+                continue
             edge = _canonical_edge(node, neighbor)
             jitter = jitter_cache.get(edge)
             if jitter is None:
                 jitter = _edge_jitter(seed, node, neighbor)
                 jitter_cache[edge] = jitter
             step_cost = (0.25 if edge in used_edges else 1.0) + jitter
-            if river_cells:
-                node_cell = (
-                    min(node[0] // subdiv, lattice_size // subdiv - 1),
-                    min(node[1] // subdiv, lattice_size // subdiv - 1),
-                )
-                neighbor_cell = (
-                    min(neighbor[0] // subdiv, lattice_size // subdiv - 1),
-                    min(neighbor[1] // subdiv, lattice_size // subdiv - 1),
-                )
-                if node_cell in river_cells or neighbor_cell in river_cells:
-                    step_cost += river_crossing_cost
+            if node_river_cells or neighbor_river_cells:
+                step_cost += river_crossing_cost
             if previous_direction != -1 and previous_direction != direction:
                 step_cost += 0.4
-            next_state = (neighbor[0], neighbor[1], direction)
+            next_state = (
+                neighbor[0],
+                neighbor[1],
+                direction,
+                next_crossing_direction,
+                tuple(sorted(next_crossed_cells)),
+            )
             next_cost = cost + step_cost
             if next_cost >= distances.get(next_state, float("inf")):
                 continue
@@ -306,11 +449,7 @@ def _node_records(
         )
         record = {"i": i, "j": j, "mask": mask, "tile": tile, "rotation": rotation}
         if river_cells and grid_size is not None:
-            cell = (
-                min(i // subdiv, grid_size - 1),
-                min(j // subdiv, grid_size - 1),
-            )
-            if cell in river_cells:
+            if _node_cells((i, j), grid_size, subdiv) & river_cells:
                 record["bridge"] = True
         nodes.append(record)
     return nodes
@@ -333,6 +472,7 @@ def generate_road_network(
     subdiv: int = SUBDIV,
     river_cells: set[tuple[int, int]] | None = None,
     river_crossing_cost: float = 0.0,
+    river_paths: list[list[Cell]] | None = None,
 ) -> dict[str, Any]:
     if grid_size < 1 or subdiv < 1:
         raise ValueError("grid_size and subdiv must be positive")
@@ -345,6 +485,7 @@ def generate_road_network(
     links: list[dict[str, Any]] = []
     used_edges: set[Edge] = set()
     lattice_size = grid_size * subdiv
+    river_tangents = _river_tangents(river_paths, river_cells or set())
 
     for kind, logical_edges in (("tree", tree), ("loop", loops)):
         for logical_edge in sorted(
@@ -363,6 +504,7 @@ def generate_road_network(
                 subdiv,
                 river_cells,
                 river_crossing_cost,
+                river_tangents,
             )
             used_edges.update(_path_edges(path))
             links.append({"from": from_id, "to": to_id, "kind": kind, "path": [[i, j] for i, j in path]})
@@ -392,6 +534,10 @@ def generate_road_network(
     if river_cells is not None:
         network["riverCells"] = [list(cell) for cell in sorted(river_cells)]
         network["riverCrossingCost"] = river_crossing_cost
+        network["riverPaths"] = [
+            [list(cell) for cell in path]
+            for path in (river_paths or [])
+        ]
         network["bridges"] = [
             {"i": node["i"], "j": node["j"]}
             for node in nodes
@@ -420,6 +566,7 @@ def attach_location(
     subdiv: int = SUBDIV,
     river_cells: set[tuple[int, int]] | None = None,
     river_crossing_cost: float | None = None,
+    river_paths: list[list[Cell]] | None = None,
 ) -> dict[str, Any]:
     """Append a south-gate route without replacing existing links or road edges."""
     if grid_size < 1 or subdiv < 1:
@@ -444,6 +591,17 @@ def attach_location(
         }
     if river_crossing_cost is None:
         river_crossing_cost = float(network.get("riverCrossingCost", 0.0))
+    if river_paths is None:
+        river_paths = [
+            [
+                (cell[0], cell[1])
+                for cell in path
+                if isinstance(cell, list) and len(cell) == 2
+            ]
+            for path in network.get("riverPaths", [])
+            if isinstance(path, list)
+        ]
+    river_tangents = _river_tangents(river_paths, river_cells)
 
     links = network.setdefault("links", [])
     edges = _edges_from_nodes(network.get("nodes", []))
@@ -465,6 +623,7 @@ def attach_location(
             subdiv,
             river_cells or None,
             river_crossing_cost,
+            river_tangents,
         )
         edges.update(_path_edges(path))
         links.append({"from": from_id, "to": to_id, "kind": "tree", "path": [[i, j] for i, j in path]})
@@ -486,6 +645,10 @@ def attach_location(
     if network["version"] == 3:
         network["riverCells"] = [list(cell) for cell in sorted(river_cells)]
         network["riverCrossingCost"] = river_crossing_cost
+        network["riverPaths"] = [
+            [list(cell) for cell in path]
+            for path in (river_paths or [])
+        ]
         network["bridges"] = [
             {"i": node["i"], "j": node["j"]}
             for node in network["nodes"]
