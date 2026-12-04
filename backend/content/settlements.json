@@ -53,12 +53,31 @@
       "interval_days": 7,
       "population_growth": 1,
       "population_decline": 1,
-      "population_cap": 200,
+      "population_cap": 250,
+      "legacy_population_cap": 200,
       "max_population_change": 2,
       "roaming_population_cap": 100,
       "defense_supplied_delta": 1,
       "defense_depleted_delta": -1,
-      "max_stat_change": 2
+      "max_stat_change": 2,
+      "migration": {
+        "growth_rate": 0.042,
+        "group_size_min": 1,
+        "group_size_max": 6,
+        "food_attraction_stores": 6,
+        "water_attraction_stores": 6,
+        "base_attractiveness": 0.4,
+        "food_attractiveness": 0.95,
+        "water_attractiveness": 0.95,
+        "status_multipliers": {
+          "growing": 1.0,
+          "stable": 1.0,
+          "strained": 0.65,
+          "starving": 0.0,
+          "collapsing": 0.0,
+          "abandoned": 0.0
+        }
+      }
     },
     "hysteresis": {
       "pressure_resources": ["food", "water"],
@@ -68,6 +87,12 @@
     },
     "max_events_per_day": 100
   },
+  "tiers": [
+    {"tier": 1, "max_population": 30},
+    {"tier": 2, "max_population": 100},
+    {"tier": 3, "max_population": 200},
+    {"tier": 4, "max_population": null}
+  ],
   "settlements": [
     {
       "id": "settlement_westwood",

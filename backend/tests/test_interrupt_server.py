@@ -164,8 +164,9 @@ def test_fake_websocket_pause_choose_resume_duplicate_and_multi_player(monkeypat
     resume_choices = []
 
     class FakeTick:
-        def __init__(self, seed):
+        def __init__(self, seed, rules="legacy"):
             self.seed = seed
+            self.rules = rules
             self.last_period_outcome = {}
             self.last_policy_day_outcomes = []
 
@@ -260,7 +261,8 @@ def test_timeout_resume_supplies_default_for_disconnected_player(monkeypatch):
     observed_choices = []
 
     class FakeTick:
-        def __init__(self, seed):
+        def __init__(self, seed, rules="legacy"):
+            self.rules = rules
             self.last_period_outcome = {}
             self.last_policy_day_outcomes = []
 
@@ -292,8 +294,9 @@ def test_last_choice_resumes_during_existing_round_processing(monkeypatch):
     resumed = []
 
     class FakeTick:
-        def __init__(self, seed):
+        def __init__(self, seed, rules="legacy"):
             self.seed = seed
+            self.rules = rules
             self.last_period_outcome = {}
             self.last_policy_day_outcomes = []
 
@@ -344,8 +347,9 @@ def test_pause_resume_does_not_duplicate_drained_world_events(monkeypatch):
     event = WorldEvent(day=1, summary="A faction changes course.", event_type="faction")
 
     class FakeTick:
-        def __init__(self, seed):
+        def __init__(self, seed, rules="legacy"):
             self.seed = seed
+            self.rules = rules
             self.last_period_outcome = {}
             self.last_policy_day_outcomes = []
 

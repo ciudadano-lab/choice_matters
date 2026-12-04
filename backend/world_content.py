@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -72,16 +73,51 @@ class SettlementDailyRules(StrictContentModel):
     unrest_depleted_delta: StrictInt
 
 
+class SettlementTierRule(StrictContentModel):
+    tier: StrictInt = Field(gt=0)
+    max_population: StrictInt | None = Field(default=None, ge=0)
+
+
+class SettlementMigrationRules(StrictContentModel):
+    growth_rate: float = Field(ge=0, allow_inf_nan=False)
+    group_size_min: StrictInt = Field(gt=0)
+    group_size_max: StrictInt = Field(gt=0)
+    food_attraction_stores: StrictInt = Field(gt=0)
+    water_attraction_stores: StrictInt = Field(gt=0)
+    base_attractiveness: float = Field(ge=0, allow_inf_nan=False)
+    food_attractiveness: float = Field(ge=0, allow_inf_nan=False)
+    water_attractiveness: float = Field(ge=0, allow_inf_nan=False)
+    status_multipliers: dict[SettlementStatus, float]
+
+    @model_validator(mode="after")
+    def validate_migration_rules(self) -> SettlementMigrationRules:
+        if self.group_size_max < self.group_size_min:
+            raise ValueError("Migration group size maximum must be at least its minimum.")
+        expected_statuses = set(SettlementStatus.__args__)
+        if set(self.status_multipliers) != expected_statuses:
+            raise ValueError("Migration status multipliers must cover every settlement status.")
+        if any(
+            not math.isfinite(value) or value < 0
+            for value in self.status_multipliers.values()
+        ):
+            raise ValueError(
+                "Migration status multipliers must be finite and non-negative."
+            )
+        return self
+
+
 class SettlementWeeklyRules(StrictContentModel):
     interval_days: StrictInt = Field(gt=0)
     population_growth: StrictInt = Field(ge=0)
     population_decline: StrictInt = Field(ge=0)
     population_cap: StrictInt = Field(ge=0)
+    legacy_population_cap: StrictInt = Field(ge=0)
     max_population_change: StrictInt = Field(gt=0)
     roaming_population_cap: StrictInt = Field(ge=0)
     defense_supplied_delta: StrictInt
     defense_depleted_delta: StrictInt
     max_stat_change: StrictInt = Field(gt=0)
+    migration: SettlementMigrationRules
 
 
 class SettlementHysteresis(StrictContentModel):
@@ -125,6 +161,32 @@ class SettlementSeed(StrictContentModel):
 class SettlementsContent(StrictContentModel):
     defaults: SettlementDefaults
     settlements: tuple[SettlementSeed, ...]
+    tiers: tuple[SettlementTierRule, ...]
+
+    @model_validator(mode="after")
+    def validate_tiers(self) -> SettlementsContent:
+        if not self.tiers:
+            raise ValueError("Settlement tiers must not be empty.")
+        if [rule.tier for rule in self.tiers] != list(
+            range(1, len(self.tiers) + 1)
+        ):
+            raise ValueError("Settlement tiers must be consecutive and start at 1.")
+        limits = [rule.max_population for rule in self.tiers]
+        if limits[-1] is not None or any(
+            limit is None for limit in limits[:-1]
+        ):
+            raise ValueError("Only the final settlement tier may have no population limit.")
+        bounded_limits = [limit for limit in limits if limit is not None]
+        if any(
+            previous >= current
+            for previous, current in zip(bounded_limits, bounded_limits[1:])
+        ):
+            raise ValueError("Settlement tier population limits must increase.")
+        if self.defaults.weekly.population_cap <= bounded_limits[-1]:
+            raise ValueError(
+                "Settlement population cap must exceed the final bounded tier."
+            )
+        return self
 
 
 class NpcSeed(StrictContentModel):

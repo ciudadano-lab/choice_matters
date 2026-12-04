@@ -431,7 +431,7 @@ def _run_game(payload: dict[str, Any]) -> dict[str, Any]:
     if lite:
         world.get("cityLayout", {}).pop("roadNetwork", None)
 
-    tick = WorldTick(seed=seed, tactical_option_policy=bot)
+    tick = WorldTick(seed=seed, tactical_option_policy=bot, rules="current")
     library = get_library()
     random_source = random.Random(seed)
     player_ids = [str(player["id"]) for player in world["players"]]
@@ -1282,7 +1282,7 @@ def run_world_sim(
                         "building_materials": 8,
                         "medical_supplies": 4,
                     }
-        tick = WorldTick(seed=seed)
+        tick = WorldTick(seed=seed, rules="current")
         daily: list[dict[str, Any]] = []
         action_totals: dict[str, int] = {}
         decision_influence_counts = {

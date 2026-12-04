@@ -12,7 +12,7 @@ from environment_profiles import apply_environment_profiles
 from river_network import generate_river_features
 from road_network import _node_cells, attach_location, generate_road_network
 from economy import get_starting_resources
-from world_content import WorldContent, load_world_content
+from world_content import SettlementsContent, WorldContent, load_world_content
 
 
 DEFAULT_LOCATION = {
@@ -33,14 +33,15 @@ DEFAULT_LOCATION = {
 GRID_SIZE = 20
 
 
-def settlement_tier(population: int) -> int:
-    if population <= 30:
-        return 1
-    if population <= 100:
-        return 2
-    if population <= 200:
-        return 3
-    return 4
+def settlement_tier(
+    population: int,
+    content: SettlementsContent | None = None,
+) -> int:
+    tiers = (content or load_world_content().settlements).tiers
+    for rule in tiers:
+        if rule.max_population is None or population <= rule.max_population:
+            return rule.tier
+    raise ValueError("Settlement content must include an unbounded final tier")
 
 
 def normalize_settlement_record(
@@ -67,7 +68,10 @@ def normalize_settlement_record(
 
     population = _coerce_int(normalized.get("population"), 0)
     normalized["population"] = max(0, population)
-    normalized["tier"] = settlement_tier(normalized["population"])
+    normalized["tier"] = settlement_tier(
+        normalized["population"],
+        world_content.settlements,
+    )
 
     normalized.setdefault("coordinates", copy.deepcopy(defaults.coordinates))
     if not isinstance(normalized["coordinates"], dict):
@@ -112,6 +116,7 @@ def normalize_settlement_record(
             )
     normalized.setdefault("status_pressure_ticks", 0)
     normalized.setdefault("status_recovery_ticks", 0)
+    normalized.setdefault("migration_group_credit", None)
 
     normalized["needs"] = sorted(
         resource
@@ -119,6 +124,49 @@ def normalize_settlement_record(
         if stores.get(resource, 0) <= threshold
     )
     return normalized
+
+
+def _sync_location_settlements(
+    locations: Any,
+    settlements: list[dict[str, Any]],
+) -> None:
+    if isinstance(locations, dict):
+        location_records = locations.values()
+    elif isinstance(locations, list):
+        location_records = locations
+    else:
+        return
+    settlement_ids = {
+        str(settlement.get("location_id", settlement.get("location"))): str(
+            settlement.get("id")
+        )
+        for settlement in settlements
+        if isinstance(settlement, dict)
+        and settlement.get("id") is not None
+        and settlement.get("location_id", settlement.get("location")) is not None
+    }
+    for location in location_records:
+        if not isinstance(location, dict) or location.get("id") is None:
+            continue
+        settlement_id = settlement_ids.get(str(location["id"]))
+        location["isSettled"] = settlement_id is not None
+        location["settlementId"] = settlement_id
+
+
+def sync_settlement_locations(world_state: WorldState | dict[str, Any]) -> None:
+    state = (
+        world_state.__dict__
+        if isinstance(world_state, WorldState)
+        else world_state
+    )
+    settlements = state.get("settlements", [])
+    if not isinstance(settlements, list):
+        return
+    _sync_location_settlements(state.get("locations"), settlements)
+    for layer_name in ("actualWorld", "playerKnownWorld"):
+        layer = state.get(layer_name)
+        if isinstance(layer, dict):
+            _sync_location_settlements(layer.get("locations"), settlements)
 
 
 def _stable_content_index(seed: int, namespace: str, size: int) -> int:
@@ -916,6 +964,8 @@ def _make_location(name: str, category: str, loc_type: str, district: dict[str, 
         "coordinates": {"x": 0, "y": 0},  # assigned later by _assign_coordinates
         "discovered": discovered,
         "locationKind": location_kind,
+        "isSettled": False,
+        "settlementId": None,
         "actualState": {"status": "uncertain" if not discovered else "secure"},
         "visibleState": {"status": visibility},
         "zombiePopulation": _stable_int(f"{seed}:{name}:{index}:zombies", 0, 4 if discovered else 6),
@@ -1329,6 +1379,7 @@ def _append_materialized_location(
         ],
     )
     locations.append(location)
+    sync_settlement_locations(world_state)
     apply_environment_profiles(
         city_layout.get("districts", []),
         locations,
@@ -1692,6 +1743,7 @@ class WorldState:
         return generate_initial_world_state(players, generator_seed)
 
     def refresh_layers(self) -> None:
+        sync_settlement_locations(self)
         actual_world, player_known_world, rumored_world = _build_world_layers(
             self.seed,
             self.locations,
@@ -1750,6 +1802,7 @@ class WorldState:
             rumoredWorld=_coerce_dict(raw.get("rumoredWorld"), {}),
             proposedDiscoveries=_coerce_list(raw.get("proposedDiscoveries"), []),
         )
+        sync_settlement_locations(state)
         state.playerKnownWorld.setdefault("factions", [])
         state.playerKnownWorld.setdefault("settlements", [])
         known_players = state.playerKnownWorld.setdefault("players", {})

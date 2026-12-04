@@ -6,7 +6,7 @@ import json
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 BACKEND_DIR = Path(__file__).resolve().parent
 if str(BACKEND_DIR) not in sys.path:
@@ -263,14 +263,18 @@ class WorldTick:
         seed: int = 7,
         *,
         tactical_option_policy: str | None = None,
+        rules: Literal["legacy", "current"] = "legacy",
     ) -> None:
+        if rules not in {"legacy", "current"}:
+            raise ValueError(f"Unsupported world rules: {rules}")
         self.seed = seed
         self.tactical_option_policy = tactical_option_policy
+        self.rules = rules
         self.last_period_outcome: dict[str, Any] = {}
         self.last_policy_day_outcomes: list[dict[str, Any]] = []
         self.last_period_state_hashes: list[str] = []
         self.last_resolved_encounters: list[dict[str, Any]] = []
-        self.settlement_tick = SettlementTick(seed)
+        self.settlement_tick = SettlementTick(seed, rules=rules)
 
     @staticmethod
     def _time_to_minutes(value: Any) -> int:

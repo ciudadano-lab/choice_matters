@@ -638,6 +638,42 @@ def test_establish_settlement_creates_filled_record_and_keeps_coordinates():
     assert settlement["tier"] == 1
     assert settlement["foundedDay"] == 4
     assert settlement["founderId"] == "player_1"
+    location = result.updatedWorldState["locations"][0]
+    assert location["isSettled"] is True
+    assert location["settlementId"] == settlement["id"]
+
+
+def test_current_establish_settlement_keeps_starting_population_and_grant():
+    world = WorldState.from_dict({
+        "currentDay": 4,
+        "players": [{"id": "player_1", "location": "school"}],
+        "locations": [{
+            "id": "school",
+            "name": "Westwood School",
+            "coordinates": {"x": 5, "y": 6},
+            "discovered": True,
+        }],
+        "settlements": [],
+        "resources": {"food": 6, "water": 6},
+    })
+    action = StructuredAction(
+        actionId="current-settlement-1",
+        actionType="establish_settlement",
+        actor="player_1",
+        target="school",
+        timeCost=3,
+        resourceCost={"food": 2, "water": 1},
+    )
+
+    result = SimulationEngine(seed=11).apply(world, action, rules="current")
+
+    settlement = result.updatedWorldState["settlements"][0]
+    location = result.updatedWorldState["locations"][0]
+    assert 3 <= settlement["population"] <= 10
+    assert settlement["stores"]["food"] > 0
+    assert settlement["stores"]["water"] > 0
+    assert location["isSettled"] is True
+    assert location["settlementId"] == settlement["id"]
 
 
 def test_establish_settlement_dedupes_same_location_and_grows_population():

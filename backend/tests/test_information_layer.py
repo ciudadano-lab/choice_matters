@@ -2,6 +2,33 @@ from world_state import WorldState, generate_initial_world_state, materialize_po
 from information_layer import InformationLayer
 
 
+def test_met_settlement_projection_includes_server_computed_tier():
+    world = WorldState.from_dict({
+        "players": [{"id": "player_1"}],
+        "locations": [{"id": "school", "name": "School"}],
+        "settlements": [{
+            "id": "settlement_school",
+            "location_id": "school",
+            "population": 101,
+        }],
+    })
+    layer = InformationLayer()
+    layer.discover_settlement(
+        world,
+        player_id="player_1",
+        settlement_id="settlement_school",
+        level="met",
+    )
+
+    projected = layer.get_player_known_world(
+        world,
+        player_id="player_1",
+    )["settlements"][0]
+
+    assert projected["tier"] == 3
+    assert "population" in projected
+
+
 def test_information_layer_reveals_only_credible_information():
     world_state = WorldState.from_dict(
         {

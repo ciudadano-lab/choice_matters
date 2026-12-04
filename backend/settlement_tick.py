@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import math
-from typing import Any
+from typing import Any, Literal
 
 from economy import get_yield_for_location
 from world_content import WorldContent, load_world_content
@@ -32,10 +33,15 @@ class SettlementTick:
         self,
         seed: int,
         content: WorldContent | None = None,
+        *,
+        rules: Literal["legacy", "current"] = "legacy",
     ) -> None:
+        if rules not in {"legacy", "current"}:
+            raise ValueError(f"Unsupported settlement rules: {rules}")
         self.seed = seed
         self.content = content or load_world_content()
         self.rules = self.content.settlements.defaults
+        self.rules_mode = rules
 
     def advance_days(
         self,
@@ -264,7 +270,10 @@ class SettlementTick:
                 supplied=supplied,
             )
 
-        settlement["tier"] = settlement_tier(settlement["population"])
+        settlement["tier"] = settlement_tier(
+            settlement["population"],
+            self.content.settlements,
+        )
         settlement["location"] = settlement.get("location_id")
         settlement["foundedDay"] = settlement.get("founded_day", 1)
 
@@ -383,12 +392,12 @@ class SettlementTick:
         before_population = self._int_value(settlement.get("population"), 0)
         before_defense = self._int_value(settlement.get("defense"), 0)
         population_delta = 0
-        if supplied and settlement.get("status") in {"stable", "growing"}:
-            population_delta = min(
-                self.rules.weekly.population_growth,
-                self.rules.weekly.max_population_change,
-            )
-        elif settlement.get("status") in {
+        population_cap = (
+            self.rules.weekly.population_cap
+            if self.rules_mode == "current"
+            else self.rules.weekly.legacy_population_cap
+        )
+        if settlement.get("status") in {
             "starving",
             "collapsing",
             "abandoned",
@@ -397,10 +406,21 @@ class SettlementTick:
                 self.rules.weekly.population_decline,
                 self.rules.weekly.max_population_change,
             )
+        elif self.rules_mode == "current":
+            population_delta = self._migration_arrivals(
+                settlement,
+                day=day,
+                capacity=population_cap,
+            )
+        elif supplied and settlement.get("status") in {"stable", "growing"}:
+            population_delta = min(
+                self.rules.weekly.population_growth,
+                self.rules.weekly.max_population_change,
+            )
         settlement["population"] = max(
             0,
             min(
-                self.rules.weekly.population_cap,
+                population_cap,
                 before_population + population_delta,
             ),
         )
@@ -432,6 +452,110 @@ class SettlementTick:
         }
         settlement["populationLastChangedDay"] = day
         return changes
+
+    def _migration_arrivals(
+        self,
+        settlement: dict[str, Any],
+        *,
+        day: int,
+        capacity: int,
+    ) -> int:
+        population = max(0, self._int_value(settlement.get("population"), 0))
+        if population >= capacity:
+            return 0
+
+        migration = self.rules.weekly.migration
+        status = settlement.get("status", self.rules.status)
+        if status in {"starving", "collapsing", "abandoned"}:
+            return 0
+
+        stores = settlement.get("stores", {})
+        if not isinstance(stores, dict):
+            return 0
+        for resource in ("food", "water"):
+            if self._int_value(stores.get(resource), 0) <= self.rules.needs_thresholds.get(
+                resource,
+                0,
+            ):
+                return 0
+
+        food_ratio = min(
+            1.0,
+            max(0, self._int_value(stores.get("food"), 0))
+            / migration.food_attraction_stores,
+        )
+        water_ratio = min(
+            1.0,
+            max(0, self._int_value(stores.get("water"), 0))
+            / migration.water_attraction_stores,
+        )
+        attractiveness = (
+            migration.base_attractiveness
+            + migration.food_attractiveness * food_ratio
+            + migration.water_attractiveness * water_ratio
+        ) * migration.status_multipliers.get(str(status), 0.0)
+        expected_arrivals = (
+            migration.growth_rate
+            * population
+            * max(0.0, 1.0 - population / capacity)
+            * attractiveness
+        )
+        mean_group_size = (
+            migration.group_size_min + migration.group_size_max
+        ) / 2
+        expected_groups = expected_arrivals / mean_group_size
+        settlement_id = str(
+            settlement.get("id", settlement.get("location_id", "unknown"))
+        )
+        credit = settlement.get("migration_group_credit")
+        if credit is None:
+            credit = self._hash_fraction(
+                f"settlement:{settlement_id}:migration-phase"
+            )
+        else:
+            try:
+                credit = float(credit)
+            except (TypeError, ValueError):
+                raise ValueError(
+                    f"Invalid migration group credit for settlement "
+                    f"{settlement_id!r}: {credit!r}"
+                )
+            if not math.isfinite(credit) or not 0 <= credit < 1:
+                raise ValueError(
+                    f"Invalid migration group credit for settlement "
+                    f"{settlement_id!r}: {credit!r}"
+                )
+        accumulated_groups = credit + expected_groups
+        group_count = math.floor(accumulated_groups)
+        settlement["migration_group_credit"] = (
+            accumulated_groups - group_count
+        )
+        period = day // self.rules.weekly.interval_days
+        roll_key = f"settlement:{settlement_id}:migration:{period}"
+
+        arrivals = sum(
+            migration.group_size_min
+            + self._hash_index(
+                f"{roll_key}:group:{index}",
+                migration.group_size_max - migration.group_size_min + 1,
+            )
+            for index in range(group_count)
+        )
+        return min(arrivals, capacity - population)
+
+    def _hash_fraction(self, namespace: str) -> float:
+        digest = hashlib.sha256(
+            f"{self.seed}:{namespace}".encode("utf-8")
+        ).digest()
+        return int.from_bytes(digest[:8], "big") / 2**64
+
+    def _hash_index(self, namespace: str, size: int) -> int:
+        if size <= 0:
+            raise ValueError("Cannot choose an index from an empty collection")
+        digest = hashlib.sha256(
+            f"{self.seed}:{namespace}".encode("utf-8")
+        ).digest()
+        return int.from_bytes(digest[:8], "big") % size
 
     @staticmethod
     def _check_leader(

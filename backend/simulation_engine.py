@@ -27,7 +27,11 @@ BACKEND_DIR = Path(__file__).resolve().parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from world_state import materialize_poi, settlement_tier
+from world_state import (
+    materialize_poi,
+    settlement_tier,
+    sync_settlement_locations,
+)
 from settlement_tick import SettlementTick
 
 _ACTION_REGISTRY = get_live_actions()
@@ -414,10 +418,13 @@ class SimulationEngine:
         elif action.actionType == "ambient_noise":
             result = self._empty_result(action, 0, {})
         else:
-            result = self._resolve_establish_settlement(state, action, rng)
+            result = self._resolve_establish_settlement(state, action, rng, rules)
             if action.actionType == "establish_settlement":
                 target_location_id = resolve_location_id(state, action.target) or action.target
-                granted_state = SettlementTick(seed=self.seed).apply_foundation_grant(
+                granted_state = SettlementTick(
+                    seed=self.seed,
+                    rules=rules,
+                ).apply_foundation_grant(
                     state,
                     settlement_id=action.actionId,
                     location_id=target_location_id,
@@ -1064,7 +1071,13 @@ class SimulationEngine:
             "worldEventsTriggered": [{"type": "mission", "seed": rng}],
         }
 
-    def _resolve_establish_settlement(self, state: dict[str, Any], action: StructuredAction, rng: int) -> dict[str, Any]:
+    def _resolve_establish_settlement(
+        self,
+        state: dict[str, Any],
+        action: StructuredAction,
+        rng: int,
+        rules: Literal["legacy", "current"],
+    ) -> dict[str, Any]:
         location = self._get_location(state, action.target)
         target_name = (location or {}).get("name", action.target)
         target_location_id = resolve_location_id(state, action.target) or action.target
@@ -1081,8 +1094,20 @@ class SimulationEngine:
 
         if existing_index is not None:
             existing = settlements[existing_index]
-            existing["population"] = int(existing.get("population", 0)) + max(1, int(rng % 5) + 1)
-            existing["tier"] = settlement_tier(existing["population"])
+            population = int(existing.get("population", 0)) + max(
+                1,
+                int(rng % 5) + 1,
+            )
+            if rules == "current":
+                population = min(
+                    load_world_content().settlements.defaults.weekly.population_cap,
+                    population,
+                )
+            existing["population"] = population
+            existing["tier"] = settlement_tier(
+                population,
+                load_world_content().settlements,
+            )
             existing["founderId"] = existing.get("founderId", action.actor)
             settlement_record = existing
         else:
@@ -1093,11 +1118,15 @@ class SimulationEngine:
                 "location": target_location_id,
                 "coordinates": copy.deepcopy((location or {}).get("coordinates", {"x": 0, "y": 0})),
                 "population": population,
-                "tier": settlement_tier(population),
+                "tier": settlement_tier(
+                    population,
+                    load_world_content().settlements,
+                ),
                 "foundedDay": int(state.get("currentDay", 1)),
                 "founderId": action.actor,
             }
             settlements.append(settlement_record)
+        sync_settlement_locations(state)
 
         return {
             "timeConsumed": action.timeCost,
@@ -1148,7 +1177,10 @@ class SimulationEngine:
                 continue
             handler_name = EFFECT_HANDLER_NAMES[effect.type]
             handler = getattr(self, handler_name)
-            handler(state, action, result, effect, additive)
+            if handler_name == "_effect_change_settlement_stat":
+                handler(state, action, result, effect, additive, rules=rules)
+            else:
+                handler(state, action, result, effect, additive)
 
     def apply_effect_records_to_state(
         self,
@@ -1360,6 +1392,8 @@ class SimulationEngine:
     def _effect_change_settlement_stat(
         self, state: dict[str, Any], action: StructuredAction, result: dict[str, Any],
         effect: Any, additive: bool,
+        *,
+        rules: Literal["legacy", "current"] = "current",
     ) -> None:
         if effect.stat is None or effect.amount is None:
             raise ValueError(f"{action.actionType}: change_settlement_stat requires stat and amount")
@@ -1388,14 +1422,22 @@ class SimulationEngine:
         lower = 0
         upper = 100 if effect.stat in {"morale", "unrest", "defense"} else None
         value = int(settlement.get(effect.stat, 0)) + delta
+        settlement_content = load_world_content().settlements
         if effect.stat == "population":
             value = min(
-                load_world_content().settlements.defaults.weekly.population_cap,
+                (
+                    settlement_content.defaults.weekly.population_cap
+                    if rules == "current"
+                    else settlement_content.defaults.weekly.legacy_population_cap
+                ),
                 value,
             )
         settlement[effect.stat] = max(lower, min(upper, value) if upper is not None else value)
         if effect.stat == "population":
-            settlement["tier"] = settlement_tier(settlement["population"])
+            settlement["tier"] = settlement_tier(
+                settlement["population"],
+                settlement_content,
+            )
 
     def _effect_change_npc_loyalty(
         self, state: dict[str, Any], action: StructuredAction, result: dict[str, Any],

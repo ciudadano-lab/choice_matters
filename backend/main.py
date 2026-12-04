@@ -108,7 +108,7 @@ def _apply_live_action(
         policy.pop("strippedClaim", None)
         policy.pop("_partialFeasibility", None)
     result = engine.apply(world_state, engine_action, rules="current")
-    WorldTick(seed=engine.seed).apply_faction_relationship_changes(result, action)
+    WorldTick(seed=engine.seed, rules="current").apply_faction_relationship_changes(result, action)
     InformationLayer().record_action_discoveries(
         result.updatedWorldState,
         action_type=action.actionType,
@@ -1629,7 +1629,7 @@ async def _advance_policy_period(room_code: str) -> bool:
             ]
             or [STRATEGIC_PERIOD_DAYS]
         )
-        tick = WorldTick(seed=_seed_from_code(room_code))
+        tick = WorldTick(seed=_seed_from_code(room_code), rules="current")
         queue = WorldEventQueue()
         world_state, paused = tick.advance_period_until_interrupt(
             world_state,
@@ -1918,7 +1918,7 @@ async def _resume_paused_period(
                             int(key) for key in submitted_choices
                         }:
                             choices[f"player_{slot}"] = get_default_tactical_option_id()
-                    tick = WorldTick(seed=_seed_from_code(room_code))
+                    tick = WorldTick(seed=_seed_from_code(room_code), rules="current")
                     queue = WorldEventQueue()
                     world_state, paused = tick.resume_period(
                         WorldState.from_room_state(state),
@@ -2180,7 +2180,7 @@ async def _process_decision(room_code: str, websocket: WebSocket, msg: dict):
     preview_result = _apply_live_action(preview_engine, snapshot_world, action)
     preview_engine.apply_rest_recovery(preview_result, action.actor)
     apply_action_yield(snapshot_world, preview_result, action)
-    preview_tick = WorldTick(seed=_seed_from_code(room_code))
+    preview_tick = WorldTick(seed=_seed_from_code(room_code), rules="current")
     if preview_result.encounterOccurred:
         preview_tick.resolve_encounter_after_action(
             snapshot_world,
@@ -2277,7 +2277,10 @@ async def _process_decision(room_code: str, websocket: WebSocket, msg: dict):
         engine.apply_rest_recovery(result, action.actor)
         apply_action_yield(world_state, result, action)
         if result.encounterOccurred:
-            WorldTick(seed=_seed_from_code(room_code)).resolve_encounter_after_action(
+            WorldTick(
+                seed=_seed_from_code(room_code),
+                rules="current",
+            ).resolve_encounter_after_action(
                 world_state,
                 result,
                 action,
@@ -2349,7 +2352,7 @@ async def _process_decision(room_code: str, websocket: WebSocket, msg: dict):
                 policy_days = max(1, int(policy.get("commitmentDays", STRATEGIC_PERIOD_DAYS)))
         if (new_day > previous_day or policy_days) and not msg.get("defer_period_tick"):
             days_passed = policy_days or (new_day - previous_day)
-            tick = WorldTick(seed=_seed_from_code(room_code))
+            tick = WorldTick(seed=_seed_from_code(room_code), rules="current")
             queue = WorldEventQueue()
             ticked_world = WorldState.from_dict(state["world_state"])
             ticked_world = tick.advance(ticked_world, queue, hours=24 * days_passed, room_state=state)

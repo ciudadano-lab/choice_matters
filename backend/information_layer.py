@@ -30,7 +30,7 @@ class InformationLayer:
             "heard_of": ("id", "name", "location_id", "location"),
             "met": (
                 "id", "name", "location_id", "location", "coordinates", "faction_id",
-                "status", "population",
+                "status", "population", "tier",
             ),
             "known": (
                 "id", "name", "location_id", "location", "coordinates", "faction_id",

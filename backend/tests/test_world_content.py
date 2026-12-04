@@ -64,6 +64,14 @@ def test_new_world_seeding_is_deterministic_and_references_are_resolved():
     }
     location_ids = {location["id"] for location in first["locations"]}
     faction_ids = {faction["id"] for faction in first["factions"]}
+    settled_locations = {
+        settlement["location_id"]: settlement["id"]
+        for settlement in first["settlements"]
+    }
+    for location in first["locations"]:
+        settlement_id = settled_locations.get(location["id"])
+        assert location["isSettled"] is (settlement_id is not None)
+        assert location["settlementId"] == settlement_id
     for settlement in first["settlements"]:
         assert settlement["location_id"] in location_ids
         assert settlement["location"] == settlement["location_id"]
@@ -94,6 +102,7 @@ def test_legacy_room_loads_and_normalizes_settlements_without_converting_npcs():
         "founderId": "player_1",
     }
     raw = {
+        "locations": [{"id": "school", "name": "Old School"}],
         "players": [{
             "id": "player_1",
             "entities": {"knownCharacters": [copy.deepcopy(old_npc)]},
@@ -116,6 +125,9 @@ def test_legacy_room_loads_and_normalizes_settlements_without_converting_npcs():
     assert normalized["stores"]["food"] == 0
     assert normalized["status"] == "stable"
     assert "food" in normalized["needs"]
+    school = next(location for location in world.locations if location["id"] == "school")
+    assert school["isSettled"] is True
+    assert school["settlementId"] == "old_settlement"
     assert world.to_dict()["agreements"] == []
 
 
