@@ -1019,6 +1019,7 @@ class SimulationEngine:
             "quality": farm_quality(crop, plan_features, content),
             "status": "growing",
             "planted_day": max(1, int(state.get("currentDay", 1))),
+            "yield_credit": 0.0,
         }
         farms.append(farm)
         return {

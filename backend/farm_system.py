@@ -206,6 +206,11 @@ def farm_daily_harvest(
         farm["failed_day"] = day
         return 0
 
+    yield_credit = float(farm.get("yield_credit", 0.0))
+    if not math.isfinite(yield_credit) or not 0.0 <= yield_credit < 1.0:
+        raise ValueError(
+            f"Farm {farm.get('id')!r} has invalid yield_credit {yield_credit!r}."
+        )
     yield_factor_values = {
         "size": float(farm_size),
         "quality": float(farm.get("quality", crop.base_quality)),
@@ -215,4 +220,7 @@ def farm_daily_harvest(
     raw_yield = crop.base_yield_per_size
     for factor in crop.yield_factors:
         raw_yield *= yield_factor_values[factor.source] * factor.multiplier
-    return max(0, math.floor(raw_yield + 0.5))
+    total_credit = round(math.fsum((yield_credit, raw_yield)), 12)
+    harvested_food = math.floor(total_credit)
+    farm["yield_credit"] = round(total_credit - harvested_food, 12)
+    return max(0, harvested_food)

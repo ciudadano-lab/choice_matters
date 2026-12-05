@@ -166,20 +166,20 @@ def test_farm_harvest_responds_to_environment_and_season():
         "status": "growing",
         "planted_day": 1,
     }
-    spring_harvest = settlement_tick_module.farm_daily_harvest(
-        copy.deepcopy(farm),
-        location,
-        state,
-        day=22,
-        seed=31,
-    )
-    summer_harvest = settlement_tick_module.farm_daily_harvest(
-        copy.deepcopy(farm),
-        location,
-        state,
-        day=111,
-        seed=31,
-    )
+    def harvest_period(farm_record, target_location, days):
+        return sum(
+            settlement_tick_module.farm_daily_harvest(
+                farm_record,
+                target_location,
+                {**state, "locations": [target_location]},
+                day=day,
+                seed=31,
+            )
+            for day in days
+        )
+
+    spring_harvest = harvest_period(copy.deepcopy(farm), location, range(22, 91))
+    summer_harvest = harvest_period(copy.deepcopy(farm), location, range(112, 181))
     edge_location = {
         **location,
         "environment": {
@@ -188,13 +188,7 @@ def test_farm_harvest_responds_to_environment_and_season():
             "cold": 1.0,
         },
     }
-    edge_harvest = settlement_tick_module.farm_daily_harvest(
-        copy.deepcopy(farm),
-        edge_location,
-        {**state, "locations": [edge_location]},
-        day=22,
-        seed=31,
-    )
+    edge_harvest = harvest_period(copy.deepcopy(farm), edge_location, range(22, 91))
 
     assert spring_harvest != summer_harvest
     assert spring_harvest > edge_harvest
@@ -216,6 +210,167 @@ def test_marginal_environment_uses_possible_ranges_and_reduces_fit():
     assert round(marginal_result[1], 6) == 0.15
     assert unsuitable_result[0] is False
     assert "soil" in unsuitable_result[2]
+
+
+def test_size_one_barley_produces_food_over_winter_deterministically():
+    location = {
+        "id": "school",
+        "environment": {"soil": 0.6, "water_access": 0.8, "cold": 0.3},
+    }
+    state = {"currentDay": 270, "weather": "clear", "locations": [location], "players": []}
+    farm = {
+        "id": "farm_winter_credit",
+        "location_id": "school",
+        "crop": "barley",
+        "size": 1,
+        "quality": 0.82,
+        "status": "growing",
+        "planted_day": 1,
+        "yield_credit": 0.0,
+    }
+
+    def harvest_winter(farm_record):
+        total = 0
+        for day in range(271, 361):
+            total += settlement_tick_module.farm_daily_harvest(
+                farm_record,
+                location,
+                state,
+                day=day,
+                seed=20261205,
+            )
+        return total, farm_record
+
+    first_total, first_farm = harvest_winter(copy.deepcopy(farm))
+    repeated_total, repeated_farm = harvest_winter(copy.deepcopy(farm))
+
+    assert first_total > 0
+    assert first_total == repeated_total
+    assert first_farm == repeated_farm
+    assert 0.0 <= first_farm["yield_credit"] < 1.0
+
+
+def test_marginal_fit_farm_produces_food_over_ninety_days_deterministically():
+    location = {
+        "id": "school",
+        "environment": {"soil": 0.127, "water_access": 0.8, "cold": 0.3},
+    }
+    state = {"currentDay": 1, "weather": "clear", "locations": [location], "players": []}
+    farm = {
+        "id": "farm_marginal_credit",
+        "location_id": "school",
+        "crop": "barley",
+        "size": 1,
+        "quality": 0.82,
+        "status": "growing",
+        "planted_day": 1,
+        "yield_credit": 0.0,
+    }
+
+    def harvest_spring(farm_record):
+        total = 0
+        for day in range(1, 91):
+            total += settlement_tick_module.farm_daily_harvest(
+                farm_record,
+                location,
+                state,
+                day=day,
+                seed=20261205,
+            )
+        return total, farm_record
+
+    first_total, first_farm = harvest_spring(copy.deepcopy(farm))
+    repeated_total, repeated_farm = harvest_spring(copy.deepcopy(farm))
+
+    assert round(crop_fit(
+        load_crops_content().crop_by_id("barley"),
+        location["environment"],
+        "spring",
+    )[1], 3) == 0.303
+    assert first_total > 0
+    assert first_total == repeated_total
+    assert first_farm == repeated_farm
+
+
+def test_yield_credit_survives_save_load_and_old_farms_default_to_zero():
+    saved_farm = {
+        "id": "farm_saved_credit",
+        "location_id": "school",
+        "crop": "barley",
+        "size": 1,
+        "quality": 0.82,
+        "status": "growing",
+        "planted_day": 1,
+        "yield_credit": 0.625,
+    }
+    saved_world = WorldState.from_dict({"farms": [saved_farm]})
+    loaded_world = WorldState.from_dict(saved_world.to_dict())
+    old_world = WorldState.from_dict({
+        "farms": [{key: value for key, value in saved_farm.items() if key != "yield_credit"}],
+    })
+
+    assert loaded_world.farms[0]["yield_credit"] == 0.625
+    assert old_world.farms[0]["yield_credit"] == 0.0
+
+
+def test_yield_credit_is_hidden_from_client_farm_projection():
+    from main import build_client_state
+
+    world = _world(farms=[{
+        "id": "farm_internal_credit",
+        "location_id": "school",
+        "crop": "barley",
+        "size": 1,
+        "quality": 0.82,
+        "status": "growing",
+        "planted_day": 1,
+        "yield_credit": 0.625,
+    }])
+    client_world = build_client_state(
+        {"players": {"1": {}}, "world_state": world.to_dict()},
+        1,
+    )["world_state"]
+
+    assert world.farms[0]["yield_credit"] == 0.625
+    assert "yield_credit" not in client_world["farms"][0]
+
+
+def test_yield_credit_is_kept_while_farm_is_failed_or_dormant():
+    location = {
+        "id": "school",
+        "environment": {"soil": 0.6, "water_access": 0.8, "cold": 0.3},
+    }
+    state = {"currentDay": 100, "weather": "clear", "locations": [location], "players": []}
+    farm = {
+        "id": "farm_inactive_credit",
+        "location_id": "school",
+        "crop": "barley",
+        "size": 1,
+        "quality": 0.82,
+        "status": "failed",
+        "planted_day": 1,
+        "failed_day": 99,
+        "yield_credit": 0.625,
+    }
+    failed_harvest = settlement_tick_module.farm_daily_harvest(
+        farm,
+        location,
+        state,
+        day=100,
+        seed=4,
+    )
+    location["environment"] = {"soil": 0.05, "water_access": 0.8, "cold": 0.3}
+    farm["status"] = "growing"
+    dormant_harvest = settlement_tick_module.farm_daily_harvest(
+        farm,
+        location,
+        state,
+        day=101,
+        seed=4,
+    )
+
+    assert failed_harvest == dormant_harvest == 0
+    assert farm["yield_credit"] == 0.625
 
 
 def test_yield_factors_are_data_driven_and_multiply():
@@ -510,6 +665,7 @@ def test_growth_delay_and_failed_farm_recovery_are_deterministic():
         "quality": 0.82,
         "status": "growing",
         "planted_day": 10,
+        "yield_credit": 0.25,
     }
     location = {
         "id": "school",

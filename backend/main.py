@@ -449,6 +449,11 @@ def build_client_state(state: dict, recipient_slot: int | None) -> dict:
         }
 
     world = client_state.get("world_state", {})
+    farms = world.get("farms")
+    if isinstance(farms, list):
+        for farm in farms:
+            if isinstance(farm, dict):
+                farm.pop("yield_credit", None)
     player_id = f"player_{recipient_slot}" if recipient_slot is not None else "player_1"
     known_world = InformationLayer().get_player_known_world(
         world,

@@ -144,9 +144,16 @@ def normalize_farm_record(farm: dict[str, Any]) -> dict[str, Any]:
         size = int(normalized.get("size", 1))
         quality = float(normalized.get("quality", 0.5))
         planted_day = int(normalized.get("planted_day", 1))
+        yield_credit = float(normalized.get("yield_credit", 0.0))
     except (TypeError, ValueError) as exc:
         raise ValueError(f"Farm {farm_id!r} has invalid numeric fields.") from exc
-    if size < 1 or planted_day < 1 or not math.isfinite(quality):
+    if (
+        size < 1
+        or planted_day < 1
+        or not math.isfinite(quality)
+        or not math.isfinite(yield_credit)
+        or not 0.0 <= yield_credit < 1.0
+    ):
         raise ValueError(f"Farm {farm_id!r} has invalid numeric fields.")
     status = normalized.get("status", "growing")
     if status not in {"growing", "dormant", "failed"}:
@@ -168,6 +175,7 @@ def normalize_farm_record(farm: dict[str, Any]) -> dict[str, Any]:
         "crop": crop,
         "size": size,
         "quality": max(0.0, min(1.0, quality)),
+        "yield_credit": yield_credit,
         "status": status,
         "planted_day": planted_day,
     })
