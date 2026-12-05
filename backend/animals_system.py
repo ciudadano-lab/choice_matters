@@ -203,23 +203,81 @@ def recover_district_wildlife(
         key=lambda item: str(item.get("id", "")),
     ):
         population = int(district.get("wild_population", 0))
-        if population >= rules.population_capacity:
-            district["wild_population"] = rules.population_capacity
+        capacity = int(
+            district.get("wild_population_capacity", rules.population_capacity)
+        )
+        if population >= capacity:
+            district["wild_population"] = capacity
             district["wild_recovery_credit"] = 0.0
             continue
         credit = float(district.get("wild_recovery_credit", 0.0))
         total_credit = round(math.fsum((credit, rules.recovery_per_day)), 12)
         recovered = math.floor(total_credit)
         new_population = min(
-            rules.population_capacity,
+            capacity,
             population + recovered,
         )
         district["wild_population"] = new_population
         district["wild_recovery_credit"] = (
             0.0
-            if new_population >= rules.population_capacity
+            if new_population >= capacity
             else round(total_credit - recovered, 12)
         )
+
+
+def district_wildlife_limits(
+    district: dict[str, Any],
+    content: AnimalsContent | None = None,
+) -> tuple[int, int, int]:
+    rules = (content or load_animals_content()).wildlife
+    role = str(district.get("role", "default")).casefold()
+    role_multiplier = rules.district_role_multipliers.get(
+        role,
+        rules.district_role_multipliers["default"],
+    )
+    environment = district.get("environment")
+    environment_multiplier = 1.0
+    if isinstance(environment, dict):
+        stats: dict[str, float] = {}
+        for stat in ("soil", "water_access", "cold", "contamination"):
+            value = environment.get(stat)
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(float(value))
+            ):
+                stats = {}
+                break
+            stats[stat] = float(value)
+        if stats:
+            weights = rules.environment_weights
+            weight_total = math.fsum(weights.values())
+            environmental_fit = math.fsum(
+                weights[stat]
+                * (1.0 - stats[stat] if stat in {"cold", "contamination"} else stats[stat])
+                for stat in weights
+            ) / weight_total
+            environment_multiplier = max(
+                rules.environment_multiplier_minimum,
+                min(rules.environment_multiplier_maximum, environmental_fit),
+            )
+    scale = role_multiplier * environment_multiplier
+    capacity = max(
+        1,
+        min(
+            rules.population_capacity,
+            math.floor(rules.population_capacity * scale),
+        ),
+    )
+    initial_minimum = max(
+        1,
+        min(capacity, math.floor(rules.initial_population_minimum * scale)),
+    )
+    initial_maximum = max(
+        initial_minimum,
+        min(capacity, math.floor(rules.initial_population_maximum * scale)),
+    )
+    return capacity, initial_minimum, initial_maximum
 
 
 def normalize_district_wildlife(
@@ -233,14 +291,18 @@ def normalize_district_wildlife(
         return False
     rules = animals.wildlife
     changed = False
-    span = rules.initial_population_maximum - rules.initial_population_minimum + 1
     for district in districts:
         if not isinstance(district, dict) or not isinstance(district.get("id"), str):
             continue
+        capacity, initial_minimum, initial_maximum = district_wildlife_limits(
+            district,
+            animals,
+        )
         if "wild_population" not in district:
             digest = _stable_digest(seed, "wildlife-initial", district["id"])
+            span = initial_maximum - initial_minimum + 1
             district["wild_population"] = (
-                rules.initial_population_minimum
+                initial_minimum
                 + int.from_bytes(digest[:8], "big") % span
             )
             changed = True
@@ -252,6 +314,21 @@ def normalize_district_wildlife(
         ):
             raise ValueError(
                 f"District {district['id']!r} has invalid wild_population."
+            )
+        if "wild_population_capacity" not in district:
+            district["wild_population_capacity"] = max(
+                capacity,
+                population,
+            )
+            changed = True
+        capacity_value = district["wild_population_capacity"]
+        if (
+            isinstance(capacity_value, bool)
+            or not isinstance(capacity_value, int)
+            or not population <= capacity_value <= rules.population_capacity
+        ):
+            raise ValueError(
+                f"District {district['id']!r} has invalid wild_population_capacity."
             )
         if "wild_recovery_credit" not in district:
             district["wild_recovery_credit"] = 0.0

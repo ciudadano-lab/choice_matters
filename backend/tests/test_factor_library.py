@@ -46,6 +46,10 @@ EXPECTED_FACTOR_IDS = {
     "farm_frost_cold",
     "farm_frost_winter",
     "farm_reliable_water",
+    "hunting_owned_tools",
+    "hunting_missing_tools",
+    "hunting_countermeasures",
+    "hunting_district_danger",
 }
 EXPECTED_LOG_SOURCES = {
     "location_danger",
@@ -76,6 +80,10 @@ EXPECTED_LOG_SOURCES = {
     "farm_frost_cold",
     "farm_frost_winter",
     "farm_reliable_water",
+    "hunting_owned_tools",
+    "hunting_missing_tools",
+    "hunting_countermeasures",
+    "hunting_district_danger",
 }
 
 
@@ -184,13 +192,13 @@ def _record(result, name):
     return next(step for step in result.steps if step.name == name)
 
 
-def test_shipped_content_has_thirty_two_factor_records_and_five_templates():
+def test_shipped_content_has_thirty_six_factor_records_and_five_templates():
     library = get_library()
 
     assert {factor.id for factor in library.factors} == EXPECTED_FACTOR_IDS
-    assert len(library.factors) == 32
+    assert len(library.factors) == 36
     assert {factor.log_source or factor.id for factor in library.factors} == EXPECTED_LOG_SOURCES
-    assert len(EXPECTED_LOG_SOURCES) == 28
+    assert len(EXPECTED_LOG_SOURCES) == 32
     assert len(library.templates) == 5
     assert set(library.templates) == {
         "noticed_chain", "noise_chain", "travel_chain", "attack_chain",

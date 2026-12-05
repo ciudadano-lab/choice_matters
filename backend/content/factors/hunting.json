@@ -1,0 +1,86 @@
+[
+  {
+    "id": "hunting_owned_tools",
+    "order": 10,
+    "label": "Hunting tools in hand",
+    "category": "hunting",
+    "kind": "plan",
+    "role": "modifier",
+    "applies_to": {"step_kinds": ["hunt"]},
+    "calc": {
+      "type": "linear",
+      "input": "plan.hunting_tool_ratio",
+      "per_unit": 0.1,
+      "unit_size": 1,
+      "floor": false
+    },
+    "explanation": "Owned hunting weapons or tools improve the chance of a successful hunt.",
+    "status": "live",
+    "source": "playtest",
+    "rules": ["current"]
+  },
+  {
+    "id": "hunting_missing_tools",
+    "order": 11,
+    "label": "Missing hunting tools",
+    "category": "hunting",
+    "kind": "plan",
+    "role": "counter",
+    "applies_to": {"step_kinds": ["hunt"]},
+    "calc": {
+      "type": "linear",
+      "input": "plan.missing_hunting_tool_ratio",
+      "per_unit": 0.08,
+      "unit_size": 1,
+      "floor": false
+    },
+    "explanation": "Missing planned hunting equipment makes a successful hunt less likely.",
+    "status": "live",
+    "source": "playtest",
+    "rules": ["current"]
+  },
+  {
+    "id": "hunting_countermeasures",
+    "order": 12,
+    "label": "Hunting countermeasures",
+    "category": "hunting",
+    "kind": "plan",
+    "role": "modifier",
+    "applies_to": {"step_kinds": ["hunt"]},
+    "calc": {
+      "type": "linear",
+      "input": "plan.countermeasure_count",
+      "per_unit": 0.025,
+      "unit_size": 1,
+      "floor": true,
+      "max_units": 2
+    },
+    "explanation": "Hunt-specific precautions improve the chance of returning with food.",
+    "status": "live",
+    "source": "playtest",
+    "rules": ["current"]
+  },
+  {
+    "id": "hunting_district_danger",
+    "order": 13,
+    "label": "District danger",
+    "category": "hunting",
+    "kind": "situation",
+    "role": "counter",
+    "applies_to": {"step_kinds": ["hunt"]},
+    "calc": {
+      "type": "linear",
+      "input": "district.dangerLevel",
+      "per_unit": 0.04,
+      "unit_size": 1,
+      "floor": false,
+      "clamp_min": 0,
+      "max_units": 5
+    },
+    "cap": 0.2,
+    "explanation": "Dangerous districts make wildlife harder to hunt safely.",
+    "status": "live",
+    "source": "playtest",
+    "rules": ["current"]
+  }
+]

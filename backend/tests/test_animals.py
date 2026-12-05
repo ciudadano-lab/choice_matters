@@ -1,8 +1,17 @@
 import copy
 
 from animals_content import load_animals_content
-from animals_system import herd_capacity, herd_daily_food, recover_district_wildlife
+from animals_system import (
+    district_wildlife_limits,
+    harvest_wildlife,
+    herd_capacity,
+    herd_daily_food,
+    normalize_district_wildlife,
+    recover_district_wildlife,
+)
 from intent_parser import IntentParser
+from plan_features import PlanFeatures
+from probability_engine import evaluate_probability_step
 from simulation_engine import SimulationEngine, StructuredAction
 from settlement_tick import SettlementTick
 from world_state import WorldState
@@ -97,6 +106,40 @@ def test_herd_capacity_and_environment_limits_are_data_driven():
     )
     assert rejected.rejected
     assert "soil" in rejected.rejectionReason
+
+
+def test_herd_establishment_deducts_data_cost_and_enforces_tier_limit():
+    world = _world(food=20)
+    action = _action("establish_herd", "first-goats", species="goat", count=2)
+    result = SimulationEngine(seed=1).apply(world, action, rules="current")
+    assert not result.rejected
+    settlement = result.updatedWorldState["settlements"][0]
+    assert settlement["stores"]["food"] == 16
+    assert settlement["stores"]["building_materials"] == 8
+
+    second = SimulationEngine(seed=1).apply(
+        result.updatedWorldState,
+        _action("establish_herd", "second-goats", species="goat", count=1),
+        rules="current",
+    )
+    assert not second.rejected
+    over_limit = SimulationEngine(seed=1).apply(
+        second.updatedWorldState,
+        _action("establish_herd", "third-goats", species="goat", count=1),
+        rules="current",
+    )
+    assert over_limit.rejected
+    assert "tier 1" in over_limit.rejectionReason
+
+    poor_settlement = _world(food=1)
+    rejected = SimulationEngine(seed=1).apply(
+        poor_settlement,
+        _action("establish_herd", "unaffordable-goats", species="goat", count=2),
+        rules="current",
+    )
+    assert rejected.rejected
+    assert "Cannot afford" in rejected.rejectionReason
+    assert rejected.updatedWorldState["herds"] == []
 
 
 def test_herd_establishment_breeding_and_food_are_deterministic():
@@ -241,8 +284,22 @@ def test_starving_herd_loses_health_and_eventually_dies():
 
 def test_hunt_depletes_wildlife_deterministically_and_recovery_is_bounded():
     action = _action("hunt", "hunt-test", districtId="district_test")
-    first = SimulationEngine(seed=82).apply(_world(), action, rules="current")
-    second = SimulationEngine(seed=82).apply(_world(), action, rules="current")
+    world = _world()
+    successful_seed = next(
+        seed
+        for seed in range(200)
+        if evaluate_probability_step(
+            world.to_dict(),
+            action,
+            seed,
+            name="hunt_success",
+            kind="hunt",
+            base=load_animals_content().hunting.success_base,
+            rules="current",
+        ).triggered
+    )
+    first = SimulationEngine(seed=successful_seed).apply(world, action, rules="current")
+    second = SimulationEngine(seed=successful_seed).apply(_world(), action, rules="current")
     assert not first.rejected
     assert first.updatedWorldState["cityLayout"]["districts"] == (
         second.updatedWorldState["cityLayout"]["districts"]
@@ -252,15 +309,173 @@ def test_hunt_depletes_wildlife_deterministically_and_recovery_is_bounded():
     assert first.resourceChanges["food"] > 0
 
     recovered = copy.deepcopy(district)
+    recovered["wild_population"] = 0
     recovered["wild_recovery_credit"] = 0.0
     layout = {"districts": [recovered]}
     recover_district_wildlife(layout)
     assert 0 <= recovered["wild_population"] <= load_animals_content().wildlife.population_capacity
-    assert recovered["wild_population"] == district["wild_population"]
+    assert recovered["wild_population"] == 0
 
     for _ in range(500):
         recover_district_wildlife(layout)
-    assert recovered["wild_population"] == load_animals_content().wildlife.population_capacity
+    assert recovered["wild_population"] == recovered["wild_population_capacity"]
+
+
+def test_hunt_success_chance_uses_factor_library_plan_and_district_factors():
+    world = _world()
+    world.cityLayout["districts"][0]["dangerLevel"] = 2
+    action = _action(
+        "hunt",
+        "prepared-hunt",
+        "district_test",
+        districtId="district_test",
+        planFeatures={
+            "itemsPlanned": ["bow"],
+            "countermeasures": ["quiet approach", "escape route"],
+        },
+    )
+    world.players[0]["inventory"] = ["bow"]
+    result = SimulationEngine(seed=21).apply(world, action, rules="current")
+    step = next(item for item in result.rollLog if item["name"] == "hunt_success")
+
+    assert step["base"] == load_animals_content().hunting.success_base
+    assert step["chance"] == 0.66
+    assert {item["source"] for item in step["modifiers"]} >= {
+        "hunting_owned_tools",
+        "hunting_countermeasures",
+    }
+    assert {item["source"] for item in step["counters"]} >= {
+        "hunting_district_danger",
+    }
+    assert step["roll"] is not None
+
+    unprepared = evaluate_probability_step(
+        world.to_dict(),
+        _action("hunt", "unprepared-hunt", "district_test", districtId="district_test"),
+        21,
+        name="hunt_success",
+        kind="hunt",
+        base=load_animals_content().hunting.success_base,
+        rules="current",
+    )
+    assert unprepared.chance == 0.54
+    assert step["chance"] > unprepared.chance
+    missing_tools = evaluate_probability_step(
+        world.to_dict(),
+        _action(
+            "hunt",
+            "missing-tools-hunt",
+            "district_test",
+            districtId="district_test",
+            planFeatures={"itemsPlanned": ["rifle"]},
+        ),
+        21,
+        name="hunt_success",
+        kind="hunt",
+        base=load_animals_content().hunting.success_base,
+        plan_features=PlanFeatures(itemsPlanned=["rifle"]),
+        rules="current",
+    )
+    assert missing_tools.chance < unprepared.chance
+
+
+def test_failed_hunt_yields_no_food_and_uses_stress_and_injury_effects():
+    world = _world()
+    action = _action("hunt", "risky-hunt", districtId="district_test")
+    base = load_animals_content().hunting.success_base
+    failed_seed = next(
+        seed
+        for seed in range(200)
+        if not evaluate_probability_step(
+            world.to_dict(),
+            action,
+            seed,
+            name="hunt_success",
+            kind="hunt",
+            base=base,
+            rules="current",
+        ).triggered
+    )
+
+    result = SimulationEngine(seed=failed_seed).apply(
+        world,
+        action,
+        rules="current",
+    )
+
+    assert result.resourceChanges == {}
+    assert result.outcomeTier == "failure"
+    assert result.updatedWorldState["players"][0]["stress"] >= (
+        load_animals_content().hunting.failure_stress
+    )
+    assert result.updatedWorldState["players"][0]["statusEffects"]
+    assert any(
+        event["type"] == "wildlife_hunt_failed"
+        for event in result.worldEventsTriggered
+    )
+
+
+def test_successful_hunt_yield_varies_deterministically_with_hash_seed():
+    results = []
+    for seed in range(20):
+        district = {"id": "district_test", "wild_population": 100}
+        hunted, food = harvest_wildlife(
+            district,
+            seed=seed,
+            action_id=f"hunt-{seed}",
+            day=1,
+        )
+        results.append((hunted, food))
+
+    assert len(set(results)) > 1
+    assert all(1 <= hunted <= 3 and food == hunted * 3 for hunted, food in results)
+
+
+def test_wildlife_limits_scale_by_district_role_and_environment_and_preserve_old_counts():
+    fertile_environment = {
+        "soil": 0.9,
+        "water_access": 0.9,
+        "cold": 0.1,
+        "contamination": 0.1,
+    }
+    wilderness = {
+        "id": "wild",
+        "role": "wilderness",
+        "environment": fertile_environment,
+    }
+    commercial = {
+        "id": "shops",
+        "role": "commercial",
+        "environment": fertile_environment,
+    }
+    poor_wilderness = {
+        "id": "poor_wild",
+        "role": "wilderness",
+        "environment": {
+            "soil": 0.0,
+            "water_access": 0.0,
+            "cold": 1.0,
+            "contamination": 1.0,
+        },
+    }
+    wilderness_limits = district_wildlife_limits(wilderness)
+    commercial_limits = district_wildlife_limits(commercial)
+    poor_limits = district_wildlife_limits(poor_wilderness)
+    assert wilderness_limits[0] > commercial_limits[0]
+    assert wilderness_limits[0] > poor_limits[0]
+
+    old_core = {
+        "id": "old_core",
+        "role": "core",
+        "environment": fertile_environment,
+        "wild_population": 18,
+    }
+    normalize_district_wildlife(
+        {"districts": [old_core]},
+        seed=17,
+    )
+    assert old_core["wild_population"] == 18
+    assert old_core["wild_population_capacity"] >= 18
 
 
 def test_current_tick_recovers_district_wildlife_each_day():
@@ -393,3 +608,4 @@ def test_internal_animal_credits_are_hidden_from_client_state():
     }
     assert "wild_recovery_credit" not in client_world["cityLayout"]["districts"][0]
     assert "wild_population" in client_world["cityLayout"]["districts"][0]
+    assert "wild_population_capacity" in client_world["cityLayout"]["districts"][0]

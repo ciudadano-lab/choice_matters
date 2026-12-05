@@ -29,7 +29,12 @@ from probability_config import (
 )
 from location_lookup import resolve_location_id
 from plan_features import PlanFeatures
-from probability_engine import ChainResult, run_chain
+from probability_engine import (
+    ChainResult,
+    ProbabilityStep,
+    evaluate_probability_step,
+    run_chain,
+)
 from world_content import load_world_content
 
 BACKEND_DIR = Path(__file__).resolve().parent
@@ -441,6 +446,20 @@ class SimulationEngine:
             chain_template=action.parameters.get("chainTemplate"),
             rules=rules,
         )
+        hunt_step = None
+        if action.actionType == "hunt" and rules == "current":
+            hunt_rules = load_animals_content().hunting
+            hunt_step = evaluate_probability_step(
+                state,
+                action,
+                action.parameters.get("seed", self.seed),
+                name="hunt_success",
+                kind="hunt",
+                base=hunt_rules.success_base,
+                plan_features=plan_features,
+                rules=rules,
+            )
+            chain.steps.insert(0, hunt_step)
 
         if action.actionType in self.POLICY_ACTIONS:
             result = self._resolve_policy_commitment(state, action)
@@ -489,7 +508,12 @@ class SimulationEngine:
         elif action.actionType == "establish_herd":
             result = self._resolve_establish_herd(state, action)
         elif action.actionType == "hunt":
-            result = self._resolve_hunt(state, action)
+            result = self._resolve_hunt(
+                state,
+                action,
+                hunt_step,
+                encounter_probability=chain.encounter_probability,
+            )
         elif action.actionType == "slaughter":
             result = self._resolve_slaughter(state, action)
         else:
@@ -666,7 +690,7 @@ class SimulationEngine:
     def _apply_injury_if_needed(self, state: dict[str, Any], action: StructuredAction, outcome_tier: str, rng: int) -> None:
         if outcome_tier not in {"partial_success", "failure", "critical_failure"}:
             return
-        if action.actionType not in {"travel", "search", "gather", "build", "reinforce", "attack", "defend", "trade", "recruit", "send_mission", "establish_settlement"}:
+        if action.actionType not in {"travel", "search", "gather", "build", "reinforce", "attack", "defend", "trade", "recruit", "send_mission", "establish_settlement", "hunt"}:
             return
 
         player = self._get_player(state, action.actor)
@@ -816,6 +840,8 @@ class SimulationEngine:
         plan_quality: float = 0.0,
     ) -> str:
         if result.get("physicallyImpossible"):
+            return "failure"
+        if action.actionType == "hunt" and result.get("huntFailed"):
             return "failure"
 
         if action.actionType in {"travel", "search", "gather", "build", "reinforce", "rest", "communicate", "negotiate", "trade", "recruit", "send_mission", "establish_settlement", "establish_farm", "establish_herd", "hunt", "slaughter"}:
@@ -1122,6 +1148,24 @@ class SimulationEngine:
             herds = state.get("herds", [])
             if not isinstance(herds, list):
                 raise ValueError("World herds must be a list.")
+            settlement_content = load_world_content().settlements
+            tier = settlement_tier(
+                max(0, int(settlement.get("population", 0))),
+                settlement_content,
+            )
+            herd_limit = content.herds.max_herds_for_tier(tier)
+            active_herds = sum(
+                1
+                for herd in herds
+                if isinstance(herd, dict)
+                and herd.get("location_id") == location_id
+                and int(herd.get("count", 0)) > 0
+            )
+            if active_herds >= herd_limit:
+                return (
+                    f"This settlement's tier {tier} allows at most "
+                    f"{herd_limit} active herds at this location."
+                )
             existing_count = sum(
                 int(herd.get("count", 0))
                 for herd in herds
@@ -1133,6 +1177,27 @@ class SimulationEngine:
                 return (
                     f"{species.name} capacity at this location is {capacity}; "
                     f"{existing_count} are already present."
+                )
+            costs = {
+                "food": species.establishment_cost.food_per_animal * raw_count,
+                "building_materials": (
+                    species.establishment_cost.building_materials_per_animal
+                    * raw_count
+                ),
+            }
+            stores = settlement.get("stores")
+            if not isinstance(stores, dict):
+                return "The settlement has no valid stores for herd establishment."
+            unaffordable = [
+                f"{resource} (need {amount}, have {int(stores.get(resource, 0))})"
+                for resource, amount in costs.items()
+                if int(stores.get(resource, 0)) < amount
+            ]
+            if unaffordable:
+                return (
+                    f"Cannot afford {species.name.lower()} herd: "
+                    + ", ".join(unaffordable)
+                    + "."
                 )
             herd_id = stable_herd_id(
                 self.seed,
@@ -1293,6 +1358,23 @@ class SimulationEngine:
         raw_count = action.parameters.get("count", content.herds.default_count)
         if not isinstance(raw_count, int) or isinstance(raw_count, bool):
             raise ValueError("Validated herd action lost its count.")
+        settlement = self._settlement_at(state, location_id)
+        if settlement is None:
+            raise ValueError("Validated herd action lost its settlement.")
+        settlement_stores = settlement.get("stores")
+        if not isinstance(settlement_stores, dict):
+            raise ValueError("Validated herd action lost its stores.")
+        establishment_cost = {
+            "food": species.establishment_cost.food_per_animal * raw_count,
+            "building_materials": (
+                species.establishment_cost.building_materials_per_animal
+                * raw_count
+            ),
+        }
+        for resource, amount in establishment_cost.items():
+            settlement_stores[resource] = (
+                int(settlement_stores.get(resource, 0)) - amount
+            )
         herd_id = stable_herd_id(self.seed, action.actionId, location_id, species.id)
         herd = {
             "id": herd_id,
@@ -1320,6 +1402,7 @@ class SimulationEngine:
                 "locationId": location_id,
                 "species": species.id,
                 "count": raw_count,
+                "cost": establishment_cost,
             }],
         }
 
@@ -1327,10 +1410,43 @@ class SimulationEngine:
         self,
         state: dict[str, Any],
         action: StructuredAction,
+        success_step: ProbabilityStep | None,
+        *,
+        encounter_probability: float,
     ) -> dict[str, Any]:
+        if success_step is None:
+            raise ValueError("Validated hunt action lost its success probability.")
         district_id, district = self._find_hunt_district(state, action)
         if district is None or district_id is None:
             raise ValueError("Validated hunt action lost its district.")
+        if not success_step.triggered:
+            stress = load_animals_content().hunting.failure_stress
+            return {
+                "timeConsumed": action.timeCost,
+                "resourceChanges": {},
+                "playerStatusChanges": (
+                    [{"playerId": action.actor, "stress": stress}]
+                    if stress > 0
+                    else []
+                ),
+                "locationChanges": [],
+                "encounterProbability": encounter_probability,
+                "factionRelationshipChanges": [],
+                "informationDiscovered": [{
+                    "id": f"hunt_{action.actionId}",
+                    "content": (
+                        f"The hunt in {district.get('name', district_id)} failed; "
+                        "no food was found."
+                    ),
+                }],
+                "worldEventsTriggered": [{
+                    "type": "wildlife_hunt_failed",
+                    "districtId": district_id,
+                    "successChance": success_step.chance,
+                    "roll": success_step.roll,
+                }],
+                "huntFailed": True,
+            }
         hunted, food = harvest_wildlife(
             district,
             seed=self.seed,
@@ -1342,7 +1458,7 @@ class SimulationEngine:
             "resourceChanges": {"food": food} if food else {},
             "playerStatusChanges": [],
             "locationChanges": [],
-            "encounterProbability": 0.0,
+            "encounterProbability": encounter_probability,
             "factionRelationshipChanges": [],
             "informationDiscovered": [{
                 "id": f"hunt_{action.actionId}",
@@ -1353,6 +1469,8 @@ class SimulationEngine:
                 "districtId": district_id,
                 "count": hunted,
                 "food": food,
+                "successChance": success_step.chance,
+                "roll": success_step.roll,
             }],
         }
 

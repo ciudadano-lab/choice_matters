@@ -21,6 +21,7 @@ from pydantic import (
     model_validator,
 )
 
+from animals_content import load_animals_content
 from action_registry import get_action_chain_map
 from calendar_data import calendar_for_day
 from probability_config import (
@@ -34,7 +35,7 @@ from plan_features import PlanFeatures
 
 
 CONTENT_DIR = Path(__file__).resolve().parent / "content"
-STEP_KINDS = frozenset({"gate", "encounter", "farm"})
+STEP_KINDS = frozenset({"gate", "encounter", "farm", "hunt"})
 _SNAKE_CASE = re.compile(r"^[a-z][a-z0-9_]*$")
 
 
@@ -124,7 +125,7 @@ Calc = Annotated[
 
 
 class AppliesTo(StrictModel):
-    step_kinds: tuple[Literal["gate", "encounter", "farm"], ...] = Field(min_length=1)
+    step_kinds: tuple[Literal["gate", "encounter", "farm", "hunt"], ...] = Field(min_length=1)
     chains: tuple[str, ...] = ()
 
     @model_validator(mode="after")
@@ -222,6 +223,7 @@ class ChainFile(StrictModel):
 class InputContext:
     actor: dict[str, Any] | None
     location: dict[str, Any] | None
+    district: dict[str, Any] | None
     day: Any
     time_str: str
     plan_features: PlanFeatures | None = None
@@ -305,6 +307,59 @@ def _input_location_danger(
     if ctx.location is None:
         return None
     return _finite_number(ctx.location.get("dangerLevel", 0))
+
+
+def _action_district(
+    state: dict[str, Any],
+    action: Any,
+    location: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    layout = state.get("cityLayout")
+    districts = layout.get("districts", []) if isinstance(layout, dict) else []
+    if not isinstance(districts, list):
+        return None
+    parameters = action.parameters if isinstance(action.parameters, dict) else {}
+    requested_id = parameters.get("districtId", parameters.get("district_id"))
+    if not isinstance(requested_id, str) and location is not None:
+        requested_id = location.get("district")
+    if not isinstance(requested_id, str):
+        requested_id = action.target
+    return next(
+        (
+            district for district in districts
+            if isinstance(district, dict)
+            and district.get("id") == requested_id
+        ),
+        None,
+    )
+
+
+def _input_district_danger(
+    state: dict[str, Any], action: Any, ctx: InputContext
+) -> float | None:
+    if ctx.district is not None:
+        value = ctx.district.get("dangerLevel")
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(float(value))
+        ):
+            return float(value)
+    if (
+        ctx.location is not None
+        and (
+            ctx.district is None
+            or ctx.location.get("district") == ctx.district.get("id")
+        )
+    ):
+        value = ctx.location.get("dangerLevel")
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(float(value))
+        ):
+            return float(value)
+    return None
 
 
 def _input_location_environment_value(
@@ -567,6 +622,43 @@ def _input_plan_countermeasure_count(
     )
 
 
+def _plan_hunting_tool_ratio(
+    state: dict[str, Any],
+    ctx: InputContext,
+) -> float | None:
+    if ctx.plan_features is None:
+        return None
+    keywords = tuple(
+        keyword.casefold()
+        for keyword in load_animals_content().hunting.tool_keywords
+    )
+    planned_tools = [
+        " ".join(item.replace("_", " ").casefold().split())
+        for item in ctx.plan_features.itemsPlanned
+        if any(
+            keyword in " ".join(item.replace("_", " ").casefold().split())
+            for keyword in keywords
+        )
+    ]
+    if not planned_tools:
+        return None
+    owned = owned_item_ids(state, ctx.actor)
+    return sum(item in owned for item in planned_tools) / len(planned_tools)
+
+
+def _input_plan_hunting_tool_ratio(
+    state: dict[str, Any], action: Any, ctx: InputContext
+) -> float | None:
+    return _plan_hunting_tool_ratio(state, ctx)
+
+
+def _input_plan_missing_hunting_tool_ratio(
+    state: dict[str, Any], action: Any, ctx: InputContext
+) -> float | None:
+    ratio = _plan_hunting_tool_ratio(state, ctx)
+    return 1.0 - ratio if ratio is not None else None
+
+
 def _clock_time_band(time_value: Any) -> str | None:
     if not isinstance(time_value, str):
         return None
@@ -684,6 +776,7 @@ def _input_living_player_count(
 
 INPUT_REGISTRY: Mapping[str, InputFunction] = MappingProxyType({
     "location.dangerLevel": _input_location_danger,
+    "district.dangerLevel": _input_district_danger,
     "location.environment.soil": _input_location_environment_soil,
     "location.environment.water_access": _input_location_environment_water_access,
     "location.environment.cold": _input_location_environment_cold,
@@ -700,6 +793,8 @@ INPUT_REGISTRY: Mapping[str, InputFunction] = MappingProxyType({
     "plan.missing_item_ratio": _input_plan_missing_item_ratio,
     "plan.has_fallback": _input_plan_has_fallback,
     "plan.countermeasure_count": _input_plan_countermeasure_count,
+    "plan.hunting_tool_ratio": _input_plan_hunting_tool_ratio,
+    "plan.missing_hunting_tool_ratio": _input_plan_missing_hunting_tool_ratio,
     "plan.approach_fits_conditions": _input_plan_approach_fits_conditions,
     "plan.approach_mismatch": _input_plan_approach_mismatch,
     "actor.stress": _input_actor_stress,
@@ -709,6 +804,7 @@ INPUT_REGISTRY: Mapping[str, InputFunction] = MappingProxyType({
 })
 _NUMERIC_INPUTS = frozenset({
     "location.dangerLevel",
+    "district.dangerLevel",
     "location.environment.soil",
     "location.environment.water_access",
     "location.environment.cold",
@@ -724,6 +820,8 @@ _NUMERIC_INPUTS = frozenset({
     "plan.owned_item_ratio",
     "plan.missing_item_ratio",
     "plan.countermeasure_count",
+    "plan.hunting_tool_ratio",
+    "plan.missing_hunting_tool_ratio",
 })
 _INPUT_TYPES = {
     **{name: "number" for name in _NUMERIC_INPUTS},
@@ -758,12 +856,14 @@ class FactorLibrary:
         actor = _get_player(players, action.actor)
         locations = state.get("locations", [])
         location = _get_action_location(locations, action.target, actor)
+        district = _action_district(state, action, location)
         day = state.get("currentDay", DEFAULT_CURRENT_DAY)
         time_value = state.get("currentTime", DEFAULT_CURRENT_TIME)
         time_str = time_value if isinstance(time_value, str) else DEFAULT_CURRENT_TIME
         return InputContext(
             actor=actor,
             location=location,
+            district=district,
             day=day,
             time_str=time_str,
             plan_features=plan_features,

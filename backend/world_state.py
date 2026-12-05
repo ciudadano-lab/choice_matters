@@ -1602,7 +1602,6 @@ def generate_initial_world_state(players: list[dict[str, Any]], seed: int) -> Wo
     for player in world.players:
         _ensure_player_entities(player)
     world.cityLayout = _generate_city_layout(seed)
-    normalize_district_wildlife(world.cityLayout, seed)
     environment_content = load_environment_content()
     river_features = generate_river_features(
         world.locations,
@@ -1619,6 +1618,7 @@ def generate_initial_world_state(players: list[dict[str, Any]], seed: int) -> Wo
         river_features,
         seed,
     )
+    normalize_district_wildlife(world.cityLayout, seed)
     river_cells = _river_cell_set(river_features)
     world.cityLayout["roadNetwork"] = generate_road_network(
         world.locations,

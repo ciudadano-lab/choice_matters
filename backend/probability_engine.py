@@ -260,6 +260,103 @@ def run_chain(
     )
 
 
+def evaluate_probability_step(
+    state: dict[str, Any],
+    action: Any,
+    seed: int,
+    *,
+    name: str,
+    kind: str,
+    base: float,
+    plan_features: PlanFeatures | None = None,
+    library: FactorLibrary | None = None,
+    rules: Literal["legacy", "current"] = "legacy",
+    step_index: int = 0,
+) -> ProbabilityStep:
+    if not math.isfinite(base) or not 0.0 < base < 1.0:
+        raise ValueError(f"Probability step base must be between zero and one: {base!r}")
+    active_library = library if library is not None else _DEFAULT_LIBRARY
+    clean_plan_features = PlanFeatures.from_untrusted(plan_features)
+    context = active_library.make_context(state, action, clean_plan_features)
+    modifiers: list[dict[str, Any]] = []
+    counters: list[dict[str, Any]] = []
+    scales: list[dict[str, Any]] = []
+    plan_modifiers: list[dict[str, Any]] = []
+    plan_counters: list[dict[str, Any]] = []
+
+    for factor, delta in active_library.evaluate_factors(
+        state,
+        action,
+        context,
+        kind,
+        rules=rules,
+    ):
+        entry = {"source": factor.log_source or factor.id, "delta": delta}
+        if factor.role == "modifier":
+            modifiers.append(entry)
+            if factor.kind == "plan":
+                plan_modifiers.append(entry)
+        elif factor.role == "counter":
+            counters.append(entry)
+            if factor.kind == "plan":
+                plan_counters.append(entry)
+        else:
+            scales.append({
+                "source": factor.log_source or factor.id,
+                "value": delta,
+            })
+
+    if clean_plan_features is not None:
+        plan_effect = (
+            sum(entry["delta"] for entry in plan_modifiers)
+            - sum(entry["delta"] for entry in plan_counters)
+        )
+        if plan_effect > PLAN_MODIFIER_CAP:
+            counters.append({
+                "source": "plan_cap",
+                "delta": plan_effect - PLAN_MODIFIER_CAP,
+            })
+        elif plan_effect < -PLAN_MODIFIER_CAP:
+            modifiers.append({
+                "source": "plan_cap",
+                "delta": -PLAN_MODIFIER_CAP - plan_effect,
+            })
+
+    chance_before_scale = (
+        base
+        + sum(entry["delta"] for entry in modifiers)
+        - sum(entry["delta"] for entry in counters)
+    )
+    chance = _clamp_chance(
+        chance_before_scale * math.prod(item["value"] for item in scales)
+        if scales
+        else chance_before_scale
+    )
+    time_value = state.get("currentTime", DEFAULT_CURRENT_TIME)
+    time_str = time_value if isinstance(time_value, str) else DEFAULT_CURRENT_TIME
+    roll = roll_value(
+        seed,
+        str(action.actionId),
+        state.get("currentDay", DEFAULT_CURRENT_DAY),
+        time_str,
+        name,
+        step_index,
+    )
+    return ProbabilityStep(
+        name=name,
+        kind=kind,
+        interrupt=False,
+        base=base,
+        modifiers=modifiers,
+        counters=counters,
+        chance=chance,
+        roll=roll,
+        triggered=roll < chance,
+        status="rolled",
+        scales=scales,
+    )
+
+
 def _bounded_plan_quality(value: float) -> float:
     try:
         quality = float(value)

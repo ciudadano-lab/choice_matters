@@ -5,7 +5,31 @@
     "starvation_health_loss_per_day": 0.04,
     "cold_health_loss_per_day": 0.05,
     "supported_health_gain_per_day": 0.01,
-    "breeding_health_threshold": 0.6
+    "breeding_health_threshold": 0.6,
+    "max_herds_per_tier": {
+      "1": 2,
+      "2": 4,
+      "3": 6,
+      "4": 8
+    }
+  },
+  "hunting": {
+    "success_base": 0.62,
+    "failure_stress": 3,
+    "tool_keywords": [
+      "weapon",
+      "bow",
+      "rifle",
+      "shotgun",
+      "spear",
+      "knife",
+      "hunting",
+      "crossbow",
+      "sling",
+      "ammunition",
+      "ammo",
+      "trap"
+    ]
   },
   "wildlife": {
     "initial_population_minimum": 18,
@@ -14,7 +38,27 @@
     "recovery_per_day": 0.12,
     "hunt_minimum": 1,
     "hunt_maximum": 3,
-    "food_per_animal": 3
+    "food_per_animal": 3,
+    "district_role_multipliers": {
+      "default": 0.65,
+      "core": 0.2,
+      "residential": 0.55,
+      "industry": 0.45,
+      "trade": 0.6,
+      "commercial": 0.3,
+      "institutional": 0.45,
+      "rural": 1.35,
+      "wilderness": 1.6,
+      "outskirts": 1.15
+    },
+    "environment_weights": {
+      "soil": 0.25,
+      "water_access": 0.3,
+      "cold": 0.2,
+      "contamination": 0.25
+    },
+    "environment_multiplier_minimum": 0.35,
+    "environment_multiplier_maximum": 1.0
   },
   "species": [
     {
@@ -30,6 +74,10 @@
       "capacity_per_water": 15,
       "food_per_animal_per_day": 0.04,
       "meat_per_animal": 8,
+      "establishment_cost": {
+        "food_per_animal": 2,
+        "building_materials_per_animal": 1
+      },
       "breeding_chance_per_day": 0.015,
       "offspring_minimum": 1,
       "offspring_maximum": 2
@@ -47,6 +95,10 @@
       "capacity_per_water": 25,
       "food_per_animal_per_day": 0.025,
       "meat_per_animal": 2,
+      "establishment_cost": {
+        "food_per_animal": 1,
+        "building_materials_per_animal": 1
+      },
       "breeding_chance_per_day": 0.025,
       "offspring_minimum": 2,
       "offspring_maximum": 4
