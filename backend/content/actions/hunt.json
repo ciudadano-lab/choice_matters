@@ -1,0 +1,13 @@
+{
+  "id": "hunt",
+  "action_type": "hunt",
+  "label": "Hunt wildlife",
+  "category": "tactical",
+  "chain_template": "noticed_chain",
+  "time_cost": 1,
+  "required_inputs": ["district"],
+  "effects": [],
+  "status": "live",
+  "source": "playtest",
+  "notes": "Harvest a deterministic amount of wildlife from a district."
+}

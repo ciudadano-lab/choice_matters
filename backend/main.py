@@ -454,6 +454,17 @@ def build_client_state(state: dict, recipient_slot: int | None) -> dict:
         for farm in farms:
             if isinstance(farm, dict):
                 farm.pop("yield_credit", None)
+    herds = world.get("herds")
+    if isinstance(herds, list):
+        for herd in herds:
+            if isinstance(herd, dict):
+                herd.pop("food_credit", None)
+    city_layout = world.get("cityLayout")
+    districts = city_layout.get("districts") if isinstance(city_layout, dict) else None
+    if isinstance(districts, list):
+        for district in districts:
+            if isinstance(district, dict):
+                district.pop("wild_recovery_credit", None)
     player_id = f"player_{recipient_slot}" if recipient_slot is not None else "player_1"
     known_world = InformationLayer().get_player_known_world(
         world,

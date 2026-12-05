@@ -200,7 +200,7 @@ def test_shipped_content_has_thirty_two_factor_records_and_five_templates():
         "travel", "search", "scavenge", "gather", "build", "reinforce",
         "rest", "communicate", "negotiate", "trade", "recruit", "send_mission",
         "establish_settlement", "defend", "attack", "fortify", "craft_repair",
-        "signal", "establish_farm",
+        "signal", "establish_farm", "establish_herd", "hunt", "slaughter",
     }
 
 

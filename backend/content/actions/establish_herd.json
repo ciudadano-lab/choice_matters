@@ -1,0 +1,13 @@
+{
+  "id": "establish_herd",
+  "action_type": "establish_herd",
+  "label": "Establish herd",
+  "category": "tactical",
+  "chain_template": "noticed_chain",
+  "time_cost": 2,
+  "required_inputs": ["location", "species"],
+  "effects": [],
+  "status": "live",
+  "source": "playtest",
+  "notes": "Establish a herd of an environment-compatible species at a settled location."
+}

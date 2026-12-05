@@ -10,6 +10,12 @@ from pathlib import Path
 from typing import Any, Literal
 
 from action_registry import EFFECT_HANDLER_NAMES, EffectRecord, get_live_actions
+from animals_content import load_animals_content
+from animals_system import (
+    harvest_wildlife,
+    herd_capacity,
+    stable_herd_id,
+)
 from calendar_data import calendar_for_day
 from calendar_data import update_calendar_fields
 from economy import apply_action_yield, cap_resource_stores, get_health_recovery_config
@@ -113,6 +119,9 @@ class SimulationEngine:
         "send_mission",
         "establish_settlement",
         "establish_farm",
+        "establish_herd",
+        "hunt",
+        "slaughter",
         "fortify",
         "craft_repair",
         "signal",
@@ -170,6 +179,8 @@ class SimulationEngine:
         if days_since_commitment == pivotal_day and mission_target:
             pivotal_action_type = "send_mission"
             tactical_target = mission_target
+        elif days_since_commitment == pivotal_day and action_type == "infrastructure_investment" and "herd" in focus:
+            pivotal_action_type = "establish_herd"
         elif days_since_commitment == pivotal_day and action_type == "infrastructure_investment" and "farm" in focus:
             pivotal_action_type = "establish_farm"
         elif days_since_commitment == pivotal_day and action_type == "infrastructure_investment" and any(
@@ -190,6 +201,10 @@ class SimulationEngine:
                 tactical_type = pivotal_action_type
             elif mission_target:
                 tactical_type = "search"
+            elif any(keyword in focus for keyword in ("slaughter", "cull")):
+                tactical_type = "slaughter"
+            elif "hunt" in focus:
+                tactical_type = "hunt"
             elif any(keyword in focus for keyword in ("scavenge", "loot", "salvage", "raid")):
                 tactical_type = "scavenge"
             elif "search" in focus or "scout" in focus:
@@ -256,6 +271,25 @@ class SimulationEngine:
             )
             if size is not None:
                 parameters["size"] = size
+        elif tactical_type in {"establish_herd", "slaughter"}:
+            animal_content = load_animals_content()
+            species = next(
+                (
+                    candidate for candidate in animal_content.species
+                    if candidate.id.replace("_", " ") in focus
+                    or candidate.name.casefold() in focus
+                    or f"{candidate.name.casefold()}s" in focus
+                ),
+                animal_content.species[0],
+            )
+            parameters["species"] = species.id
+            count = re.search(r"\b(\d+)\b", focus)
+            if count is not None:
+                parameters["count"] = int(count.group(1))
+            elif tactical_type == "establish_herd":
+                parameters["count"] = animal_content.herds.default_count
+            else:
+                parameters["count"] = 1
         action = StructuredAction(
             actionId=f"autopilot-{actor_id}-{day_index}-{tactical_type}",
             actionType=tactical_type,
@@ -452,6 +486,12 @@ class SimulationEngine:
                 action,
                 plan_features,
             )
+        elif action.actionType == "establish_herd":
+            result = self._resolve_establish_herd(state, action)
+        elif action.actionType == "hunt":
+            result = self._resolve_hunt(state, action)
+        elif action.actionType == "slaughter":
+            result = self._resolve_slaughter(state, action)
         else:
             result = self._resolve_establish_settlement(state, action, rng, rules)
             if action.actionType == "establish_settlement":
@@ -778,7 +818,7 @@ class SimulationEngine:
         if result.get("physicallyImpossible"):
             return "failure"
 
-        if action.actionType in {"travel", "search", "gather", "build", "reinforce", "rest", "communicate", "negotiate", "trade", "recruit", "send_mission", "establish_settlement", "establish_farm"}:
+        if action.actionType in {"travel", "search", "gather", "build", "reinforce", "rest", "communicate", "negotiate", "trade", "recruit", "send_mission", "establish_settlement", "establish_farm", "establish_herd", "hunt", "slaughter"}:
             actor = self._get_player(state, action.actor)
             if actor is None:
                 actor = {"stamina": 50, "health": 100, "stress": 0}
@@ -833,6 +873,8 @@ class SimulationEngine:
     ) -> str | None:
         if action.actionType == "establish_farm":
             return self._validate_farm_planting(state, action, rules)
+        if action.actionType in {"establish_herd", "hunt", "slaughter"}:
+            return self._validate_animal_action(state, action, rules)
         target_entity = action.parameters.get("targetEntity")
         if not isinstance(target_entity, dict):
             return None
@@ -1040,6 +1082,315 @@ class SimulationEngine:
                 "type": "farm_established",
                 "farmId": farm_id,
                 "locationId": location_id,
+            }],
+        }
+
+    def _validate_animal_action(
+        self,
+        state: dict[str, Any],
+        action: StructuredAction,
+        rules: Literal["legacy", "current"],
+    ) -> str | None:
+        if rules == "legacy":
+            return "Animal actions require current world rules."
+        content = load_animals_content()
+        if action.actionType == "establish_herd":
+            raw_species = action.parameters.get("species")
+            if not isinstance(raw_species, str) or not raw_species.strip():
+                return (
+                    "Choose a species from content/animals.json "
+                    f"({', '.join(species.id for species in content.species)})."
+                )
+            species = content.species_by_id(raw_species) or content.species_by_name(raw_species)
+            if species is None:
+                return f"Unknown animal species {raw_species!r}; choose one listed in animals.json."
+            location_id = resolve_location_id(state, action.target)
+            if location_id is None:
+                return f"Unknown herd location: {action.target}."
+            location = self._get_location(state, location_id)
+            if location is None:
+                return f"Unknown herd location: {action.target}."
+            settlement = self._settlement_at(state, location_id)
+            if settlement is None:
+                return "Establish a settlement at this location before establishing a herd."
+            capacity, reason = herd_capacity(species, location.get("environment"))
+            if reason:
+                return reason
+            raw_count = action.parameters.get("count", content.herds.default_count)
+            if isinstance(raw_count, bool) or not isinstance(raw_count, int) or raw_count <= 0:
+                return "Herd count must be a positive whole number."
+            herds = state.get("herds", [])
+            if not isinstance(herds, list):
+                raise ValueError("World herds must be a list.")
+            existing_count = sum(
+                int(herd.get("count", 0))
+                for herd in herds
+                if isinstance(herd, dict)
+                and herd.get("location_id") == location_id
+                and herd.get("species") == species.id
+            )
+            if existing_count + raw_count > capacity:
+                return (
+                    f"{species.name} capacity at this location is {capacity}; "
+                    f"{existing_count} are already present."
+                )
+            herd_id = stable_herd_id(
+                self.seed,
+                action.actionId,
+                location_id,
+                species.id,
+            )
+            if any(
+                isinstance(herd, dict) and herd.get("id") == herd_id
+                for herd in herds
+            ):
+                return f"Herd action {action.actionId!r} has already been applied."
+            return None
+
+        if action.actionType == "hunt":
+            _district_id, district = self._find_hunt_district(state, action)
+            if district is None:
+                return f"Unknown hunting district: {action.target}."
+            if int(district.get("wild_population", 0)) <= 0:
+                return f"There is no wildlife left in district {district.get('name', district.get('id'))}."
+            return None
+
+        herd = self._find_target_herd(state, action)
+        if herd is None:
+            return "Choose an existing herd by herdId or an unambiguous herd location."
+        raw_count = action.parameters.get("count", 1)
+        if isinstance(raw_count, bool) or not isinstance(raw_count, int) or raw_count <= 0:
+            return "Slaughter count must be a positive whole number."
+        if raw_count > int(herd.get("count", 0)):
+            return (
+                f"Cannot slaughter {raw_count}; this herd has "
+                f"{int(herd.get('count', 0))} animals."
+            )
+        return None
+
+    def _settlement_at(
+        self,
+        state: dict[str, Any],
+        location_id: str,
+    ) -> dict[str, Any] | None:
+        settlements = state.get("settlements", [])
+        if not isinstance(settlements, list):
+            return None
+        return next(
+            (
+                settlement for settlement in settlements
+                if isinstance(settlement, dict)
+                and settlement.get("location_id", settlement.get("location")) == location_id
+            ),
+            None,
+        )
+
+    def _find_hunt_district(
+        self,
+        state: dict[str, Any],
+        action: StructuredAction,
+    ) -> tuple[str | None, dict[str, Any] | None]:
+        layout = state.get("cityLayout")
+        districts = layout.get("districts", []) if isinstance(layout, dict) else []
+        if not isinstance(districts, list):
+            return None, None
+        requested = action.parameters.get("districtId")
+        if not isinstance(requested, str):
+            requested = action.parameters.get("district_id")
+        if isinstance(requested, str):
+            district = next(
+                (
+                    item for item in districts
+                    if isinstance(item, dict) and item.get("id") == requested
+                ),
+                None,
+            )
+            return (requested, district)
+
+        location_id = resolve_location_id(state, action.target)
+        if location_id is not None:
+            location = self._get_location(state, location_id)
+            district_id = location.get("district") if location is not None else None
+            district = next(
+                (
+                    item for item in districts
+                    if isinstance(item, dict) and item.get("id") == district_id
+                ),
+                None,
+            )
+            return (district_id if isinstance(district_id, str) else None, district)
+        key = str(action.target).casefold()
+        district = next(
+            (
+                item for item in districts
+                if isinstance(item, dict)
+                and key in {
+                    str(item.get("id", "")).casefold(),
+                    str(item.get("name", "")).casefold(),
+                }
+            ),
+            None,
+        )
+        return (
+            str(district.get("id")) if district is not None else None,
+            district,
+        )
+
+    def _find_target_herd(
+        self,
+        state: dict[str, Any],
+        action: StructuredAction,
+    ) -> dict[str, Any] | None:
+        herds = state.get("herds", [])
+        if not isinstance(herds, list):
+            return None
+        requested_id = action.parameters.get("herdId")
+        if not isinstance(requested_id, str):
+            requested_id = action.parameters.get("herd_id")
+        if not isinstance(requested_id, str) and any(
+            isinstance(herd, dict) and herd.get("id") == action.target
+            for herd in herds
+        ):
+            requested_id = action.target
+        if isinstance(requested_id, str):
+            return next(
+                (
+                    herd for herd in herds
+                    if isinstance(herd, dict) and herd.get("id") == requested_id
+                ),
+                None,
+            )
+        location_id = resolve_location_id(state, action.target)
+        requested_species = action.parameters.get("species")
+        matches = [
+            herd for herd in herds
+            if isinstance(herd, dict)
+            and herd.get("location_id") == location_id
+            and int(herd.get("count", 0)) > 0
+            and (
+                not isinstance(requested_species, str)
+                or str(herd.get("species", "")).casefold()
+                == requested_species.casefold()
+            )
+        ]
+        return matches[0] if len(matches) == 1 else None
+
+    def _resolve_establish_herd(
+        self,
+        state: dict[str, Any],
+        action: StructuredAction,
+    ) -> dict[str, Any]:
+        content = load_animals_content()
+        raw_species = action.parameters.get("species")
+        species = (
+            content.species_by_id(raw_species) or content.species_by_name(raw_species)
+            if isinstance(raw_species, str)
+            else None
+        )
+        location_id = resolve_location_id(state, action.target)
+        if species is None or location_id is None:
+            raise ValueError("Validated herd action lost its species or location.")
+        raw_count = action.parameters.get("count", content.herds.default_count)
+        if not isinstance(raw_count, int) or isinstance(raw_count, bool):
+            raise ValueError("Validated herd action lost its count.")
+        herd_id = stable_herd_id(self.seed, action.actionId, location_id, species.id)
+        herd = {
+            "id": herd_id,
+            "species": species.id,
+            "count": raw_count,
+            "location_id": location_id,
+            "health": 1.0,
+            "food_credit": 0.0,
+        }
+        state.setdefault("herds", []).append(herd)
+        return {
+            "timeConsumed": action.timeCost,
+            "resourceChanges": {},
+            "playerStatusChanges": [],
+            "locationChanges": [],
+            "encounterProbability": 0.0,
+            "factionRelationshipChanges": [],
+            "informationDiscovered": [{
+                "id": herd_id,
+                "content": f"Established a herd of {raw_count} {species.name.lower()}s.",
+            }],
+            "worldEventsTriggered": [{
+                "type": "herd_established",
+                "herdId": herd_id,
+                "locationId": location_id,
+                "species": species.id,
+                "count": raw_count,
+            }],
+        }
+
+    def _resolve_hunt(
+        self,
+        state: dict[str, Any],
+        action: StructuredAction,
+    ) -> dict[str, Any]:
+        district_id, district = self._find_hunt_district(state, action)
+        if district is None or district_id is None:
+            raise ValueError("Validated hunt action lost its district.")
+        hunted, food = harvest_wildlife(
+            district,
+            seed=self.seed,
+            action_id=action.actionId,
+            day=max(1, int(state.get("currentDay", 1))),
+        )
+        return {
+            "timeConsumed": action.timeCost,
+            "resourceChanges": {"food": food} if food else {},
+            "playerStatusChanges": [],
+            "locationChanges": [],
+            "encounterProbability": 0.0,
+            "factionRelationshipChanges": [],
+            "informationDiscovered": [{
+                "id": f"hunt_{action.actionId}",
+                "content": f"Hunted {hunted} animals in {district.get('name', district_id)}.",
+            }],
+            "worldEventsTriggered": [{
+                "type": "wildlife_hunted",
+                "districtId": district_id,
+                "count": hunted,
+                "food": food,
+            }],
+        }
+
+    def _resolve_slaughter(
+        self,
+        state: dict[str, Any],
+        action: StructuredAction,
+    ) -> dict[str, Any]:
+        herd = self._find_target_herd(state, action)
+        if herd is None:
+            raise ValueError("Validated slaughter action lost its target herd.")
+        count = action.parameters.get("count", 1)
+        if not isinstance(count, int) or isinstance(count, bool):
+            raise ValueError("Validated slaughter action lost its count.")
+        species = load_animals_content().species_by_id(str(herd.get("species", "")))
+        if species is None:
+            raise ValueError(f"Herd {herd.get('id')!r} references an unknown species.")
+        herd["count"] = int(herd["count"]) - count
+        if herd["count"] == 0:
+            herd["health"] = 0.0
+            herd["food_credit"] = 0.0
+        food = count * species.meat_per_animal
+        return {
+            "timeConsumed": action.timeCost,
+            "resourceChanges": {"food": food},
+            "playerStatusChanges": [],
+            "locationChanges": [],
+            "encounterProbability": 0.0,
+            "factionRelationshipChanges": [],
+            "informationDiscovered": [{
+                "id": f"slaughter_{action.actionId}",
+                "content": f"Slaughtered {count} {species.name.lower()} for {food} food.",
+            }],
+            "worldEventsTriggered": [{
+                "type": "herd_slaughtered",
+                "herdId": herd.get("id"),
+                "count": count,
+                "food": food,
             }],
         }
 

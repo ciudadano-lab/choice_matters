@@ -6,6 +6,8 @@ import math
 from typing import Any, Literal
 
 from economy import get_yield_for_location
+from animals_content import load_animals_content
+from animals_system import herd_daily_food, recover_district_wildlife
 from farm_system import farm_daily_harvest
 from world_content import WorldContent, load_world_content
 from world_state import WorldState, normalize_settlement_record, settlement_tier
@@ -63,6 +65,8 @@ class SettlementTick:
         day_start = first_day if first_day is not None else world.currentDay + 1
         for day in range(day_start, day_start + days):
             event_count = 0
+            if self.rules_mode == "current":
+                recover_district_wildlife(world.cityLayout)
             for settlement in sorted(
                 (item for item in world.settlements if isinstance(item, dict)),
                 key=lambda item: str(item.get("id", "")),
@@ -184,6 +188,17 @@ class SettlementTick:
             if self.rules_mode == "current" and location is not None
             else 0
         )
+        herd_food = (
+            self._feed_herds(
+                world,
+                settlement,
+                location,
+                day,
+                available_food=farm_food,
+            )
+            if self.rules_mode == "current" and location is not None
+            else 0
+        )
         location_yield = get_yield_for_location(
             self.rules.daily.production_action,
             location_type,
@@ -211,7 +226,7 @@ class SettlementTick:
                 // self.rules.daily.production_divisor
             )
             if resource == "food":
-                produced += farm_food
+                produced += farm_food + herd_food
             consumption[resource] = used
             production[resource] = produced
             change = max(
@@ -342,6 +357,55 @@ class SettlementTick:
             )
             for farm in sorted(farms, key=lambda farm: str(farm.get("id", "")))
         )
+
+    def _feed_herds(
+        self,
+        world: WorldState,
+        settlement: dict[str, Any],
+        location: dict[str, Any],
+        day: int,
+        *,
+        available_food: int = 0,
+    ) -> int:
+        settlement_location_id = settlement.get(
+            "location_id",
+            settlement.get("location"),
+        )
+        herds = [
+            herd
+            for herd in world.herds
+            if isinstance(herd, dict)
+            and herd.get("location_id") == settlement_location_id
+        ]
+        if not herds:
+            return 0
+        settlement_for_herds = settlement
+        if available_food:
+            settlement_for_herds = dict(settlement)
+            settlement_stores = settlement.get("stores")
+            if isinstance(settlement_stores, dict):
+                settlement_for_herds["stores"] = dict(settlement_stores)
+                settlement_for_herds["stores"]["food"] = (
+                    int(settlement_stores.get("food", 0)) + available_food
+                )
+        content = load_animals_content()
+        total_food = 0
+        for herd in sorted(herds, key=lambda herd: str(herd.get("id", ""))):
+            herd_population = sum(
+                int(other.get("count", 0))
+                for other in herds
+                if other.get("species") == herd.get("species")
+            )
+            total_food += herd_daily_food(
+                herd,
+                location,
+                settlement_for_herds,
+                day=day,
+                seed=self.seed,
+                herd_population=herd_population,
+                content=content,
+            )
+        return total_food
 
     def _decay_player_attention(self, settlement: dict[str, Any]) -> None:
         attention = settlement.get("attention_by_player")

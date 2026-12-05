@@ -45,6 +45,9 @@ TACTICAL_ACTION_TYPES = (
     "send_mission",
     "establish_settlement",
     "establish_farm",
+    "establish_herd",
+    "hunt",
+    "slaughter",
 )
 
 PLAYER_SEEDS = {

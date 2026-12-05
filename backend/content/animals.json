@@ -1,0 +1,55 @@
+{
+  "herds": {
+    "default_count": 3,
+    "starvation_food_threshold": 0,
+    "starvation_health_loss_per_day": 0.04,
+    "cold_health_loss_per_day": 0.05,
+    "supported_health_gain_per_day": 0.01,
+    "breeding_health_threshold": 0.6
+  },
+  "wildlife": {
+    "initial_population_minimum": 18,
+    "initial_population_maximum": 30,
+    "population_capacity": 36,
+    "recovery_per_day": 0.12,
+    "hunt_minimum": 1,
+    "hunt_maximum": 3,
+    "food_per_animal": 3
+  },
+  "species": [
+    {
+      "id": "goat",
+      "name": "Goat",
+      "environment_requirements": {
+        "minimum_soil": 0.2,
+        "minimum_water_access": 0.2,
+        "maximum_cold": 0.8
+      },
+      "maximum_count": 30,
+      "capacity_per_soil": 20,
+      "capacity_per_water": 15,
+      "food_per_animal_per_day": 0.04,
+      "meat_per_animal": 8,
+      "breeding_chance_per_day": 0.015,
+      "offspring_minimum": 1,
+      "offspring_maximum": 2
+    },
+    {
+      "id": "chicken",
+      "name": "Chicken",
+      "environment_requirements": {
+        "minimum_soil": 0.3,
+        "minimum_water_access": 0.25,
+        "maximum_cold": 0.7
+      },
+      "maximum_count": 50,
+      "capacity_per_soil": 40,
+      "capacity_per_water": 25,
+      "food_per_animal_per_day": 0.025,
+      "meat_per_animal": 2,
+      "breeding_chance_per_day": 0.025,
+      "offspring_minimum": 2,
+      "offspring_maximum": 4
+    }
+  ]
+}

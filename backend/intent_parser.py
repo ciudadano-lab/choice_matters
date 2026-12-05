@@ -11,6 +11,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from game_data import TACTICAL_ACTION_TYPES
+from animals_content import load_animals_content
 from crops_content import load_crops_content
 from location_lookup import resolve_location_id
 from simulation_engine import StructuredAction
@@ -50,6 +51,13 @@ class IntentParser:
                 r"|\bplant\b.*\b(?:barley|beans|rice)\b",
                 re.IGNORECASE,
             ),
+            "establish_herd": re.compile(
+                r"\b(?:establish|start|create|raise)\b.*\bherd\b"
+                r"|\b(?:raise|keep)\b.*\b(?:goats?|chickens?)\b",
+                re.IGNORECASE,
+            ),
+            "hunt": re.compile(r"\bhunt\b", re.IGNORECASE),
+            "slaughter": re.compile(r"\bslaughter\b|\bcull\b", re.IGNORECASE),
         }
 
     def parse(self, text: str, *, actor: str, world_state: WorldState | dict[str, Any]) -> ParsedIntent:
@@ -142,6 +150,9 @@ class IntentParser:
     # whether the target must be a real location id, and the flavor cost.
     _GENERIC_ACTION_CONFIG: dict[str, dict[str, Any]] = {
         "establish_farm": {"default_target": "school", "needs_location": True, "timeCost": 2, "resourceCost": {}, "risks": ["exposure"], "prerequisites": ["can_farm"]},
+        "establish_herd": {"default_target": "school", "needs_location": True, "timeCost": 2, "resourceCost": {}, "risks": ["exposure"], "prerequisites": ["can_herd"]},
+        "hunt": {"default_target": "school", "needs_location": False, "timeCost": 1, "resourceCost": {}, "risks": ["exposure"], "prerequisites": []},
+        "slaughter": {"default_target": "school", "needs_location": False, "timeCost": 1, "resourceCost": {}, "risks": [], "prerequisites": ["has_herd"]},
         "travel": {"default_target": "school", "needs_location": True, "timeCost": 2, "resourceCost": {}, "risks": ["zombie_encounter"], "prerequisites": ["can_travel"]},
         "scavenge": {"default_target": "supermarket", "needs_location": True, "timeCost": 1, "resourceCost": {}, "risks": ["zombie_encounter"], "prerequisites": []},
         "gather": {"default_target": "supermarket", "needs_location": False, "timeCost": 1, "resourceCost": {}, "risks": ["exposure"], "prerequisites": []},
@@ -186,6 +197,33 @@ class IntentParser:
                 )
                 if size is not None:
                     parameters["size"] = size
+            elif action_type == "establish_herd":
+                parameters["species"] = self._extract_animal_species(clause)
+                count_match = re.search(r"\b(\d+)\b", clause)
+                if count_match:
+                    parameters["count"] = int(count_match.group(1))
+            elif action_type in {"hunt", "slaughter"}:
+                count_match = re.search(r"\b(\d+)\b", clause)
+                if count_match:
+                    parameters["count"] = int(count_match.group(1))
+                species = self._extract_animal_species(clause)
+                if species is not None:
+                    parameters["species"] = species
+
+            if action_type in {"hunt", "slaughter"}:
+                target = self._extract_animal_target(
+                    clause,
+                    world_state,
+                    config["default_target"],
+                )
+                parameters["target"] = target
+            elif action_type == "establish_herd":
+                target = self._extract_farm_target(
+                    clause,
+                    world_state,
+                    config["default_target"],
+                )
+                parameters["target"] = target
 
             if config["needs_location"] and not self._has_location(world_state, target):
                 # Rather than hard-failing the whole command, fall back to
@@ -217,6 +255,36 @@ class IntentParser:
             ):
                 return crop.id
         return None
+
+    def _extract_animal_species(self, text: str) -> str | None:
+        normalized = text.casefold()
+        for species in load_animals_content().species:
+            names = (species.id.replace("_", " "), species.name.casefold())
+            if any(
+                re.search(rf"\b{re.escape(name)}s?\b", normalized)
+                for name in names
+            ):
+                return species.id
+        return None
+
+    def _extract_animal_target(
+        self,
+        text: str,
+        world_state: dict[str, Any],
+        default: str,
+    ) -> str:
+        layout = world_state.get("cityLayout")
+        districts = layout.get("districts", []) if isinstance(layout, dict) else []
+        lowered = text.casefold()
+        if isinstance(districts, list):
+            for district in districts:
+                if not isinstance(district, dict):
+                    continue
+                for value in (district.get("id"), district.get("name")):
+                    if isinstance(value, str) and value.strip():
+                        if re.search(rf"\b{re.escape(value.casefold())}\b", lowered):
+                            return str(district.get("id", value))
+        return self._extract_farm_target(text, world_state, default)
 
     def _extract_farm_target(
         self,

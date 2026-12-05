@@ -1,0 +1,13 @@
+{
+  "id": "slaughter",
+  "action_type": "slaughter",
+  "label": "Slaughter herd animals",
+  "category": "tactical",
+  "chain_template": "noticed_chain",
+  "time_cost": 1,
+  "required_inputs": ["herdId", "count"],
+  "effects": [],
+  "status": "live",
+  "source": "playtest",
+  "notes": "Convert animals from an existing herd into food."
+}

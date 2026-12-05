@@ -7,6 +7,7 @@ import random
 from dataclasses import dataclass, field
 from typing import Any
 
+from animals_system import normalize_district_wildlife
 from calendar_data import calendar_for_day
 from environment_content import load_environment_content
 from environment_profiles import apply_environment_profiles
@@ -178,6 +179,45 @@ def normalize_farm_record(farm: dict[str, Any]) -> dict[str, Any]:
         "yield_credit": yield_credit,
         "status": status,
         "planted_day": planted_day,
+    })
+    return normalized
+
+
+def normalize_herd_record(herd: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(herd, dict):
+        raise ValueError("Herd records must be objects.")
+    normalized = copy.deepcopy(herd)
+    herd_id = normalized.get("id")
+    species = normalized.get("species")
+    location_id = normalized.get("location_id")
+    if not isinstance(herd_id, str) or not herd_id.strip():
+        raise ValueError("Herd records require a non-empty id.")
+    if not isinstance(species, str) or not species.strip():
+        raise ValueError(f"Herd {herd_id!r} requires a species id.")
+    if not isinstance(location_id, str) or not location_id.strip():
+        raise ValueError(f"Herd {herd_id!r} requires a location_id.")
+    try:
+        count = int(normalized.get("count", 0))
+        health = float(normalized.get("health", 1.0))
+        food_credit = float(normalized.get("food_credit", 0.0))
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Herd {herd_id!r} has invalid numeric fields.") from exc
+    if (
+        isinstance(normalized.get("count", 0), bool)
+        or count < 0
+        or not math.isfinite(health)
+        or not 0.0 <= health <= 1.0
+        or not math.isfinite(food_credit)
+        or not 0.0 <= food_credit < 1.0
+    ):
+        raise ValueError(f"Herd {herd_id!r} has invalid numeric fields.")
+    normalized.update({
+        "id": herd_id,
+        "species": species,
+        "count": count,
+        "location_id": location_id,
+        "health": health,
+        "food_credit": food_credit,
     })
     return normalized
 
@@ -1562,6 +1602,7 @@ def generate_initial_world_state(players: list[dict[str, Any]], seed: int) -> Wo
     for player in world.players:
         _ensure_player_entities(player)
     world.cityLayout = _generate_city_layout(seed)
+    normalize_district_wildlife(world.cityLayout, seed)
     environment_content = load_environment_content()
     river_features = generate_river_features(
         world.locations,
@@ -1729,6 +1770,7 @@ class WorldState:
     factions: list[dict[str, Any]] = field(default_factory=list)
     settlements: list[dict[str, Any]] = field(default_factory=list)
     farms: list[dict[str, Any]] = field(default_factory=list)
+    herds: list[dict[str, Any]] = field(default_factory=list)
     npcs: dict[str, dict[str, Any]] = field(default_factory=dict)
     resources: dict[str, Any] = field(default_factory=dict)
     activeEvents: list[dict[str, Any]] = field(default_factory=list)
@@ -1841,6 +1883,10 @@ class WorldState:
                 normalize_farm_record(item)
                 for item in _coerce_list(raw.get("farms"), [])
             ],
+            herds=[
+                normalize_herd_record(item)
+                for item in _coerce_list(raw.get("herds"), [])
+            ],
             npcs={
                 str(npc_id): copy.deepcopy(npc)
                 for npc_id, npc in _coerce_dict(raw.get("npcs"), {}).items()
@@ -1881,7 +1927,10 @@ class WorldState:
         for player in state.players:
             if isinstance(player, dict):
                 _ensure_player_entities(player)
-        if _ensure_river_and_environment(state):
+        changed = _ensure_river_and_environment(state)
+        if normalize_district_wildlife(state.cityLayout, state.seed):
+            changed = True
+        if changed:
             state.refresh_layers()
         if not state.actualWorld:
             state.refresh_layers()
@@ -1901,6 +1950,7 @@ class WorldState:
             "factions": copy.deepcopy(self.factions),
             "settlements": copy.deepcopy(self.settlements),
             "farms": copy.deepcopy(self.farms),
+            "herds": copy.deepcopy(self.herds),
             "npcs": copy.deepcopy(self.npcs),
             "resources": copy.deepcopy(self.resources),
             "activeEvents": copy.deepcopy(self.activeEvents),
