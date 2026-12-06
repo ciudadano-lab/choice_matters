@@ -8,10 +8,11 @@ from typing import Any, Literal
 from economy import get_yield_for_location
 from animals_content import load_animals_content
 from animals_system import herd_daily_food, recover_district_wildlife
-from calendar_data import calendar_for_day
+from calendar_data import calendar_for_day, load_calendar
 from crops_content import load_crops_content
 from farm_system import (
-    best_fitting_crop,
+    best_season_resilient_crop,
+    crop_fit,
     farm_daily_harvest,
     resolve_farm_size,
     stable_farm_id,
@@ -251,6 +252,12 @@ class SettlementTick:
             )
             current = self._int_value(settlement["stores"].get(resource), 0)
             cap = self.rules.daily.store_caps.get(resource, current)
+            if self.rules_mode == "current" and resource == "food":
+                tier = settlement_tier(
+                    population_before,
+                    self.content.settlements,
+                )
+                cap = self.rules.food_store_caps_by_tier[str(tier)]
             settlement["stores"][resource] = max(0, min(cap, current + change))
 
         settlement["needs"] = self._needs(settlement["stores"])
@@ -293,11 +300,19 @@ class SettlementTick:
         )
 
         prior_status = settlement["status"]
-        status_reasons = self._advance_status(
-            settlement,
-            day=day,
-            pressure=pressure,
-            supplied=supplied,
+        status_reasons = (
+            self._advance_current_survival(
+                settlement,
+                pressure=pressure,
+                supplied=supplied,
+            )
+            if self.rules_mode == "current"
+            else self._advance_status(
+                settlement,
+                day=day,
+                pressure=pressure,
+                supplied=supplied,
+            )
         )
 
         weekly_changes: dict[str, Any] = {}
@@ -423,6 +438,64 @@ class SettlementTick:
             )
         return total_food
 
+    def _expected_farm_food_per_day(
+        self,
+        world: WorldState,
+        settlement: dict[str, Any],
+        *,
+        day: int,
+    ) -> float:
+        location_id = settlement.get(
+            "location_id",
+            settlement.get("location"),
+        )
+        location = self._find_location(world.locations, location_id)
+        if location is None:
+            return 0.0
+        environment = location.get("environment")
+        crops = load_crops_content()
+        calendar = load_calendar()
+        yearly_yield: list[float] = []
+        for farm in world.farms:
+            if (
+                not isinstance(farm, dict)
+                or farm.get("location_id") != location_id
+            ):
+                continue
+            crop = crops.crop_by_id(str(farm.get("crop", "")))
+            if crop is None:
+                raise ValueError(f"Farm {farm.get('id')!r} references an unknown crop.")
+            if farm.get("status") == "failed":
+                failed_day = int(farm.get("failed_day", farm.get("planted_day", 1)))
+                if day - failed_day <= crops.farms.recovery_days:
+                    continue
+            planted_day = int(farm.get("planted_day", 1))
+            if day - planted_day < crop.growth_days:
+                continue
+            size = resolve_farm_size(farm.get("size"), crops)
+            quality = float(farm.get("quality", crop.base_quality))
+            annual_yield = 0.0
+            for season in calendar.seasons:
+                fits, fit_score, _reason = crop_fit(
+                    crop,
+                    environment,
+                    season.id,
+                    crops,
+                )
+                if not fits:
+                    continue
+                annual_yield += (
+                    season.days
+                    * crop.base_yield_per_size
+                    * size
+                    * quality
+                    * crop.season_yield_multipliers[season.id]
+                    * fit_score
+                    * (1.0 - crop.daily_failure_chance)
+                )
+            yearly_yield.append(annual_yield / calendar.days_per_year)
+        return math.fsum(yearly_yield)
+
     def _decay_player_attention(self, settlement: dict[str, Any]) -> None:
         attention = settlement.get("attention_by_player")
         if not isinstance(attention, dict):
@@ -502,6 +575,132 @@ class SettlementTick:
         settlement["status_recovery_ticks"] = 0
         return "stores_between_pressure_and_recovery_thresholds"
 
+    def _advance_current_survival(
+        self,
+        settlement: dict[str, Any],
+        *,
+        pressure: bool,
+        supplied: bool,
+    ) -> str:
+        if settlement.get("status") == "abandoned":
+            return "settlement_already_abandoned"
+
+        starvation = self.rules.starvation
+        stores = settlement.get("stores", {})
+        food_empty = (
+            not isinstance(stores, dict)
+            or self._int_value(stores.get("food"), 0) <= 0
+        )
+        if food_empty:
+            zero_days = self._int_value(
+                settlement.get("zero_food_store_days"),
+                0,
+            ) + 1
+            settlement["zero_food_store_days"] = zero_days
+            population = max(
+                0,
+                self._int_value(settlement.get("population"), 0),
+            )
+            deaths, death_credit = self._accrue_population_loss(
+                population,
+                self._credit_value(settlement, "starvation_death_credit"),
+                starvation.daily_death_rate,
+            )
+            emigration, emigration_credit = self._accrue_population_loss(
+                population,
+                self._credit_value(settlement, "starvation_emigration_credit"),
+                starvation.daily_emigration_rate,
+            )
+            settlement["population"] = max(0, population - deaths - emigration)
+            settlement["starvation_death_credit"] = death_credit
+            settlement["starvation_emigration_credit"] = emigration_credit
+        else:
+            zero_days = 0
+            settlement["zero_food_store_days"] = 0
+            settlement["starvation_death_credit"] = 0.0
+            settlement["starvation_emigration_credit"] = 0.0
+
+        population = self._int_value(settlement.get("population"), 0)
+        if (
+            population
+            <= starvation.minimum_population_before_abandonment
+            or zero_days >= starvation.abandonment_after_days
+        ):
+            settlement["status"] = "abandoned"
+            settlement["status_pressure_ticks"] = 0
+            settlement["status_recovery_ticks"] = 0
+            return (
+                "population_below_abandonment_threshold"
+                if population <= starvation.minimum_population_before_abandonment
+                else "food_stores_empty_for_abandonment_period"
+            )
+
+        if zero_days >= starvation.collapsing_after_days:
+            settlement["status"] = "collapsing"
+            settlement["status_pressure_ticks"] = 0
+            settlement["status_recovery_ticks"] = 0
+            return "food_stores_empty_for_collapse_period"
+        if zero_days >= starvation.strained_after_days:
+            settlement["status"] = "strained"
+            settlement["status_pressure_ticks"] = 0
+            settlement["status_recovery_ticks"] = 0
+            return "food_stores_empty_for_strain_period"
+
+        if pressure:
+            pressure_ticks = self._int_value(
+                settlement.get("status_pressure_ticks"),
+                0,
+            ) + 1
+            settlement["status_pressure_ticks"] = pressure_ticks
+            settlement["status_recovery_ticks"] = 0
+            if pressure_ticks >= self.rules.hysteresis.worsening_days:
+                if settlement.get("status") in {"growing", "stable"}:
+                    settlement["status"] = "strained"
+                settlement["status_pressure_ticks"] = 0
+                return "resources_below_threshold_for_consecutive_days"
+            return "resources_below_threshold"
+
+        settlement["status_pressure_ticks"] = 0
+        if supplied:
+            recovery_ticks = self._int_value(
+                settlement.get("status_recovery_ticks"),
+                0,
+            ) + 1
+            settlement["status_recovery_ticks"] = recovery_ticks
+            if recovery_ticks >= self.rules.hysteresis.recovery_days:
+                if settlement.get("status") in {
+                    "strained",
+                    "starving",
+                    "collapsing",
+                }:
+                    settlement["status"] = "stable"
+                settlement["status_recovery_ticks"] = 0
+                return "stores_recovered_with_hysteresis_margin"
+            return "stores_recovering"
+
+        settlement["status_recovery_ticks"] = 0
+        return "stores_between_pressure_and_recovery_thresholds"
+
+    @staticmethod
+    def _credit_value(settlement: dict[str, Any], key: str) -> float:
+        try:
+            credit = float(settlement.get(key, 0.0))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid settlement {key}: {settlement.get(key)!r}") from exc
+        if not math.isfinite(credit) or not 0.0 <= credit < 1.0:
+            raise ValueError(f"Invalid settlement {key}: {credit!r}")
+        return credit
+
+    @staticmethod
+    def _accrue_population_loss(
+        population: int,
+        credit: float,
+        rate: float,
+    ) -> tuple[int, float]:
+        total = credit + population * rate
+        loss = math.floor(total)
+        return loss, round(total - loss, 12)
+
     def _apply_weekly_changes(
         self,
         world: WorldState,
@@ -518,7 +717,7 @@ class SettlementTick:
             if self.rules_mode == "current"
             else self.rules.weekly.legacy_population_cap
         )
-        if settlement.get("status") in {
+        if self.rules_mode != "current" and settlement.get("status") in {
             "starving",
             "collapsing",
             "abandoned",
@@ -528,12 +727,18 @@ class SettlementTick:
                 self.rules.weekly.max_population_change,
             )
         elif self.rules_mode == "current":
-            population_delta = self._migration_arrivals(
-                settlement,
-                day=day,
-                capacity=population_cap,
-                food_economy_version=world.foodEconomyVersion,
-            )
+            if settlement.get("status") not in {"collapsing", "abandoned"}:
+                population_delta = self._migration_arrivals(
+                    settlement,
+                    day=day,
+                    capacity=population_cap,
+                    food_economy_version=world.foodEconomyVersion,
+                    expected_farm_food_per_day=self._expected_farm_food_per_day(
+                        world,
+                        settlement,
+                        day=day,
+                    ),
+                )
         elif supplied and settlement.get("status") in {"stable", "growing"}:
             population_delta = min(
                 self.rules.weekly.population_growth,
@@ -570,7 +775,12 @@ class SettlementTick:
         )
 
         leader_change = self._check_leader(world, settlement)
-        if settlement["population"] == 0:
+        abandonment_population = (
+            self.rules.starvation.minimum_population_before_abandonment
+            if self.rules_mode == "current"
+            else 0
+        )
+        if settlement["population"] <= abandonment_population:
             settlement["status"] = "abandoned"
         changes: dict[str, Any] = {
             "population": {
@@ -630,7 +840,7 @@ class SettlementTick:
             return []
 
         season = str(calendar_for_day(day)["currentSeason"])
-        best_crop = best_fitting_crop(
+        best_crop = best_season_resilient_crop(
             self.rules.starting_assets.farm_crop_candidates,
             location.get("environment"),
             season,
@@ -691,6 +901,7 @@ class SettlementTick:
         day: int,
         capacity: int,
         food_economy_version: int = 0,
+        expected_farm_food_per_day: float | None = None,
     ) -> int:
         population = max(0, self._int_value(settlement.get("population"), 0))
         if population >= capacity:
@@ -714,11 +925,18 @@ class SettlementTick:
             max(0, self._int_value(stores.get("water"), 0))
             / migration.water_attraction_stores,
         )
+        food_need = 0
         if food_economy_version >= 1:
             food_need = (
                 math.ceil(population / self.rules.daily.population_unit)
                 * self.rules.daily.consumption_per_unit.get("food", 0)
             )
+            if (
+                expected_farm_food_per_day is not None
+                and expected_farm_food_per_day
+                < food_need * migration.farm_food_coverage_minimum
+            ):
+                return 0
             if food_need > 0:
                 food_days = max(0, self._int_value(stores.get("food"), 0)) / food_need
                 food_security = (
@@ -801,6 +1019,22 @@ class SettlementTick:
             )
             for index in range(group_count)
         )
+        if expected_farm_food_per_day is not None and food_need > 0:
+            coverage_target = (
+                self.rules.daily.consumption_per_unit.get("food", 0)
+                * migration.farm_food_coverage_minimum
+            )
+            if coverage_target > 0:
+                supported_units = math.floor(
+                    expected_farm_food_per_day / coverage_target
+                )
+                supported_population = (
+                    supported_units * self.rules.daily.population_unit
+                )
+                arrivals = min(
+                    arrivals,
+                    max(0, supported_population - population),
+                )
         return min(arrivals, capacity - population)
 
     def _hash_fraction(self, namespace: str) -> float:

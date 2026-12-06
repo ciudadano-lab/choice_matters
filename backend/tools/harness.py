@@ -26,6 +26,7 @@ from factor_library import (
     known_location_ids as factor_known_location_ids,
     owned_item_ids as factor_owned_item_ids,
 )
+from calendar_data import calendar_for_day
 from economy import get_starting_resources
 from probability_config import CHANCE_MAX, CHANCE_MIN, PLAN_MODIFIER_CAP, TIME_SLOTS
 from probability_engine import run_chain
@@ -1413,9 +1414,14 @@ def run_world_sim(
                 location_id = settlement.get("location_id", settlement.get("location"))
                 time_point = {
                     "day": day,
+                    "season": str(calendar_for_day(day)["currentSeason"]),
                     "population": population,
                     "status": str(settlement.get("status", "unknown")),
                     "food_stores": food_stores,
+                    "days_without_food": max(
+                        0,
+                        int(settlement.get("zero_food_store_days", 0)),
+                    ),
                     "tier": tier,
                     "farms": sum(
                         1
@@ -1456,8 +1462,8 @@ def run_world_sim(
                     ]
                     if depleted_resources:
                         cause = "persistent_resource_shortage"
-                    elif population == 0:
-                        cause = "population_declined_to_zero"
+                    elif population <= content.starvation.minimum_population_before_abandonment:
+                        cause = "population_declined_to_threshold"
                     else:
                         cause = "prolonged_settlement_collapse"
                     track["abandonment"] = {

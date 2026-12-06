@@ -430,13 +430,13 @@ def test_daily_harvest_respects_food_cap_and_daily_change_clamp():
         }
         for index in range(6)
     ]
-    capped_world = _world(food=79, farms=farm_records)
+    capped_world = _world(food=299, farms=farm_records)
     SettlementTick(7, rules="current").advance_days(
         capped_world,
         1,
         first_day=22,
     )
-    assert capped_world.settlements[0]["stores"]["food"] == 80
+    assert capped_world.settlements[0]["stores"]["food"] == 300
 
     clamped_world = _world(food=20, farms=farm_records)
     SettlementTick(7, rules="current").advance_days(

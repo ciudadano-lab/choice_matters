@@ -5,7 +5,7 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
-from calendar_data import calendar_for_day
+from calendar_data import calendar_for_day, load_calendar
 from crops_content import CropDefinition, CropsContent, load_crops_content
 from factor_library import FactorLibrary, get_library
 from plan_features import PlanFeatures
@@ -112,6 +112,46 @@ def best_fitting_crop(
         fits, fit_score, _reason = crop_fit(crop, environment, season, crops)
         if fits and (best is None or fit_score > best[1]):
             best = (crop, fit_score)
+    return best
+
+
+def best_season_resilient_crop(
+    candidates: tuple[str, ...],
+    environment: Any,
+    season: str,
+    content: CropsContent | None = None,
+) -> tuple[CropDefinition, float] | None:
+    crops = content or load_crops_content()
+    calendar = load_calendar()
+    best: tuple[CropDefinition, float] | None = None
+    best_rank: tuple[bool, float, float, float] | None = None
+    for crop_id in candidates:
+        crop = crops.crop_by_id(crop_id)
+        if crop is None:
+            raise ValueError(f"Unknown crop candidate {crop_id!r}.")
+        fits, fit_score, _reason = crop_fit(crop, environment, season, crops)
+        if not fits:
+            continue
+        winter_yield = (
+            crop.season_yield_multipliers.get("winter", 0.0)
+            if "winter" in crop.allowed_environment.seasons
+            else 0.0
+        )
+        annual_yield = sum(
+            season_rule.days
+            * crop.season_yield_multipliers.get(season_rule.id, 0.0)
+            for season_rule in calendar.seasons
+            if season_rule.id in crop.allowed_environment.seasons
+        ) / calendar.days_per_year
+        rank = (
+            winter_yield > 0.0,
+            annual_yield,
+            fit_score,
+            winter_yield,
+        )
+        if best_rank is None or rank > best_rank:
+            best = (crop, fit_score)
+            best_rank = rank
     return best
 
 

@@ -89,7 +89,7 @@ def test_current_worlds_start_with_fitting_food_assets_without_moving_locations(
     from animals_content import load_animals_content
     from animals_system import herd_capacity
     from crops_content import load_crops_content
-    from farm_system import best_fitting_crop, crop_fit
+    from farm_system import best_season_resilient_crop, crop_fit
     from game_data import fresh_room_state
 
     content = load_world_content().settlements.defaults
@@ -126,7 +126,7 @@ def test_current_worlds_start_with_fitting_food_assets_without_moving_locations(
             location_id = settlement["location_id"]
             location = locations[location_id]
             assert settlement["stores"]["food"] == content.starting_assets.food_stores
-            best_crop = best_fitting_crop(
+            best_crop = best_season_resilient_crop(
                 content.starting_assets.farm_crop_candidates,
                 location["environment"],
                 world.currentSeason,
@@ -142,6 +142,13 @@ def test_current_worlds_start_with_fitting_food_assets_without_moving_locations(
                 if herd["location_id"] == location_id
             ]
             assert len(farms) == content.starting_assets.farms_per_settlement
+            assert any(
+                crop is not None
+                and "winter" in crop.allowed_environment.seasons
+                and crop.season_yield_multipliers.get("winter", 0.0) > 0.0
+                for farm in farms
+                for crop in [crops.crop_by_id(farm["crop"])]
+            )
             assert len(herds) == 1
             for farm in farms:
                 crop = crops.crop_by_id(farm["crop"])
@@ -191,7 +198,7 @@ def test_starter_crop_candidates_are_ordinary_crops_and_data_has_no_free_grain()
     crops = load_crops_content()
     candidate_ids = load_world_content().settlements.defaults.starting_assets.farm_crop_candidates
 
-    assert candidate_ids == ("barley", "beans", "rice")
+    assert candidate_ids == ("rye", "barley", "beans", "rice")
     assert crops.crop_by_id("staple_grain") is None
     assert all(
         crop.base_yield_per_size

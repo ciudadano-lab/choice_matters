@@ -86,6 +86,7 @@ class SettlementMigrationRules(StrictContentModel):
     water_attraction_stores: StrictInt = Field(gt=0)
     food_security_zero_at_days: StrictInt = Field(ge=0)
     food_security_full_at_days: StrictInt = Field(gt=0)
+    farm_food_coverage_minimum: float = Field(ge=0, allow_inf_nan=False)
     base_attractiveness: float = Field(ge=0, allow_inf_nan=False)
     food_attractiveness: float = Field(ge=0, allow_inf_nan=False)
     water_attractiveness: float = Field(ge=0, allow_inf_nan=False)
@@ -108,6 +109,28 @@ class SettlementMigrationRules(StrictContentModel):
         ):
             raise ValueError(
                 "Migration status multipliers must be finite and non-negative."
+            )
+        return self
+
+
+class SettlementStarvationRules(StrictContentModel):
+    daily_death_rate: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    daily_emigration_rate: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    strained_after_days: StrictInt = Field(gt=0)
+    collapsing_after_days: StrictInt = Field(gt=0)
+    abandonment_after_days: StrictInt = Field(gt=0)
+    minimum_population_before_abandonment: StrictInt = Field(ge=0)
+
+    @model_validator(mode="after")
+    def validate_starvation_periods(self) -> SettlementStarvationRules:
+        if not (
+            self.strained_after_days
+            < self.collapsing_after_days
+            < self.abandonment_after_days
+        ):
+            raise ValueError(
+                "Starvation thresholds must progress from strained to collapsing "
+                "to abandonment."
             )
         return self
 
@@ -179,6 +202,8 @@ class SettlementDefaults(StrictContentModel):
     foundation_grant: dict[str, StrictInt]
     starting_assets: SettlementStartingAssets
     npc_farming: SettlementNpcFarmingRules
+    food_store_caps_by_tier: dict[str, StrictInt]
+    starvation: SettlementStarvationRules
     raids: SettlementRaidRules
     daily: SettlementDailyRules
     weekly: SettlementWeeklyRules
@@ -187,10 +212,17 @@ class SettlementDefaults(StrictContentModel):
 
     @model_validator(mode="after")
     def validate_starting_food_stores(self) -> SettlementDefaults:
-        food_cap = self.daily.store_caps.get("food")
+        if not self.food_store_caps_by_tier or any(
+            not tier.isdigit() or int(tier) < 1 or cap < 0
+            for tier, cap in self.food_store_caps_by_tier.items()
+        ):
+            raise ValueError(
+                "Food store caps must map positive settlement tiers to non-negative caps."
+            )
+        food_cap = self.food_store_caps_by_tier.get("1")
         if food_cap is None or self.starting_assets.food_stores > food_cap:
             raise ValueError(
-                "Starting food stores must not exceed the settlement food cap."
+                "Starting food stores must not exceed the tier 1 food store cap."
             )
         return self
 

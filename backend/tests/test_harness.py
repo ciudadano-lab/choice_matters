@@ -331,7 +331,14 @@ def test_world_sim_reports_settlement_history_and_is_deterministic():
         for settlement in run["settlements"]
     )
     assert all(
-        {"population", "status", "food_stores", "tier"} <= set(point)
+        {
+            "population",
+            "status",
+            "food_stores",
+            "tier",
+            "season",
+            "days_without_food",
+        } <= set(point)
         for run in first["runs"]
         for settlement in run["settlements"]
         for point in settlement["time_series"]

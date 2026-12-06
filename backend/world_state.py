@@ -124,6 +124,25 @@ def normalize_settlement_record(
     normalized.setdefault("status_pressure_ticks", 0)
     normalized.setdefault("status_recovery_ticks", 0)
     normalized.setdefault("migration_group_credit", None)
+    normalized["zero_food_store_days"] = max(
+        0,
+        _coerce_int(normalized.get("zero_food_store_days"), 0),
+    )
+    for credit_field in (
+        "starvation_death_credit",
+        "starvation_emigration_credit",
+    ):
+        try:
+            credit = float(normalized.get(credit_field, 0.0))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"Settlement {normalized.get('id')!r} has invalid {credit_field}."
+            ) from exc
+        if not math.isfinite(credit) or not 0.0 <= credit < 1.0:
+            raise ValueError(
+                f"Settlement {normalized.get('id')!r} has invalid {credit_field}."
+            )
+        normalized[credit_field] = credit
 
     normalized["needs"] = sorted(
         resource
@@ -1652,7 +1671,7 @@ def _seed_starting_settlement_assets(
     from animals_content import load_animals_content
     from animals_system import herd_capacity, stable_herd_id
     from crops_content import load_crops_content
-    from farm_system import best_fitting_crop, stable_farm_id
+    from farm_system import best_season_resilient_crop, stable_farm_id
 
     crops = load_crops_content()
     animals = load_animals_content()
@@ -1679,7 +1698,7 @@ def _seed_starting_settlement_assets(
                 f"Starting settlement {settlement_id!r} has no generated location."
             )
 
-        best_crop = best_fitting_crop(
+        best_crop = best_season_resilient_crop(
             starting_assets.farm_crop_candidates,
             location.get("environment"),
             season,

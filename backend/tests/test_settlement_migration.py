@@ -199,6 +199,124 @@ def test_current_settlement_without_food_assets_starves_and_shrinks():
     assert settlement["status"] in {"starving", "collapsing", "abandoned"}
 
 
+def test_current_food_storage_caps_scale_by_tier_while_legacy_uses_old_cap():
+    tick = SettlementTick(3, rules="current")
+    for population, expected_cap in (
+        (20, 300),
+        (50, 900),
+        (110, 1600),
+        (220, 2200),
+    ):
+        world = _migration_world(
+            population=population,
+            food=5000,
+            food_economy_version=1,
+        )
+        settlement = world.settlements[0]
+        tick._tick_settlement(world, settlement, day=2)
+        assert settlement["stores"]["food"] == expected_cap
+
+    legacy_world = _migration_world(population=110, food=2000)
+    SettlementTick(3, rules="legacy")._tick_settlement(
+        legacy_world,
+        legacy_world.settlements[0],
+        day=2,
+    )
+    assert legacy_world.settlements[0]["stores"]["food"] == 80
+
+
+def test_current_migration_requires_expected_farm_food_to_cover_need():
+    world = _npc_farm_world(food=200, farm_count=1)
+    tick = SettlementTick(42, rules="current")
+    settlement = world.settlements[0]
+    expected_food = tick._expected_farm_food_per_day(
+        world,
+        settlement,
+        day=28,
+    )
+
+    assert 0 < expected_food < 11
+    assert tick._migration_arrivals(
+        settlement,
+        day=28,
+        capacity=250,
+        food_economy_version=1,
+        expected_farm_food_per_day=expected_food,
+    ) == 0
+
+
+def test_current_migration_does_not_arrive_above_farm_supported_population():
+    world = _npc_farm_world(
+        food=200,
+        farm_count=12,
+        population=62,
+    )
+    world_content = load_world_content()
+    migration = world_content.settlements.defaults.weekly.migration.model_copy(
+        update={"growth_rate": 10.0},
+    )
+    weekly = world_content.settlements.defaults.weekly.model_copy(
+        update={"migration": migration},
+    )
+    defaults = world_content.settlements.defaults.model_copy(update={"weekly": weekly})
+    settlements = world_content.settlements.model_copy(update={"defaults": defaults})
+    tick = SettlementTick(
+        42,
+        world_content.model_copy(update={"settlements": settlements}),
+        rules="current",
+    )
+    settlement = world.settlements[0]
+    expected_food = tick._expected_farm_food_per_day(
+        world,
+        settlement,
+        day=28,
+    )
+    supported_population = (
+        int(expected_food)
+        * tick.rules.daily.population_unit
+    )
+
+    arrivals = tick._migration_arrivals(
+        settlement,
+        day=28,
+        capacity=250,
+        food_economy_version=1,
+        expected_farm_food_per_day=expected_food,
+    )
+
+    assert arrivals > 0
+    assert settlement["population"] + arrivals <= supported_population
+
+
+def test_current_starvation_progresses_gradually_and_normalizes_old_rooms():
+    world = _migration_world(
+        population=150,
+        food=0,
+        food_economy_version=1,
+    )
+    settlement = world.settlements[0]
+    assert settlement["zero_food_store_days"] == 0
+    assert settlement["starvation_death_credit"] == 0.0
+    assert settlement["starvation_emigration_credit"] == 0.0
+
+    tick = SettlementTick(3, rules="current")
+    tick.advance_days(world, 2, first_day=2)
+    assert settlement["population"] == 150
+    assert settlement["status"] == "strained"
+    assert settlement["zero_food_store_days"] == 2
+
+    tick.advance_days(world, 28, first_day=4)
+    assert settlement["population"] < 150
+    assert settlement["status"] == "collapsing"
+    assert settlement["status"] != "abandoned"
+    assert settlement["zero_food_store_days"] == 30
+
+    restored = WorldState.from_dict(world.to_dict()).settlements[0]
+    assert restored["zero_food_store_days"] == 30
+    assert restored["starvation_death_credit"] == settlement["starvation_death_credit"]
+    assert restored["starvation_emigration_credit"] == settlement["starvation_emigration_credit"]
+
+
 def test_current_population_cap_and_legacy_weekly_growth_are_preserved():
     current_world = _migration_world(population=260)
     current_tick = SettlementTick(3, rules="current")
@@ -230,7 +348,13 @@ def test_current_population_cap_and_legacy_weekly_growth_are_preserved():
     assert over_cap_legacy_world.settlements[0]["population"] == 200
 
 
-def _npc_farm_world(*, food=10, building_materials=5, farm_count=5):
+def _npc_farm_world(
+    *,
+    food=10,
+    building_materials=5,
+    farm_count=5,
+    population=110,
+):
     return WorldState.from_dict({
         "currentDay": 1,
         "foodEconomyVersion": 1,
@@ -245,7 +369,7 @@ def _npc_farm_world(*, food=10, building_materials=5, farm_count=5):
         "settlements": [{
             "id": "settlement_school",
             "location_id": "school",
-            "population": 110,
+            "population": population,
             "status": "stable",
             "stores": {
                 "food": food,
@@ -300,7 +424,7 @@ def test_current_npc_farms_are_deterministic_pay_cost_and_obey_tier_cap():
     assert first_ids and first_ids == repeated_ids
     assert first_world.farms[-1] == repeated_world.farms[-1]
     assert first_world.farms[-1]["size"] == 1
-    assert first_world.farms[-1]["crop"] in {"barley", "beans", "rice"}
+    assert first_world.farms[-1]["crop"] == "rye"
     assert first_world.settlements[0]["stores"]["food"] == 8
     assert first_world.settlements[0]["stores"]["building_materials"] == 4
     assert len(first_world.farms) == tier_cap

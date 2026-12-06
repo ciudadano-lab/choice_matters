@@ -33,13 +33,27 @@
       "marginal_fit_threshold": 0.9,
       "marginal_farm_size": 2,
       "farm_quality": 1.0,
-      "farm_crop_candidates": ["barley", "beans", "rice"],
+      "farm_crop_candidates": ["rye", "barley", "beans", "rice"],
       "herd_species_candidates": ["goat"],
       "herd_count": 2
     },
     "npc_farming": {
       "weekly_chance": 0.95,
       "max_new_farms_per_settlement_per_week": 1
+    },
+    "food_store_caps_by_tier": {
+      "1": 300,
+      "2": 900,
+      "3": 1600,
+      "4": 2200
+    },
+    "starvation": {
+      "daily_death_rate": 0.002,
+      "daily_emigration_rate": 0.003,
+      "strained_after_days": 2,
+      "collapsing_after_days": 30,
+      "abandonment_after_days": 180,
+      "minimum_population_before_abandonment": 5
     },
     "raids": {
       "food_loss": 2,
@@ -87,6 +101,7 @@
         "water_attraction_stores": 6,
         "food_security_zero_at_days": 0,
         "food_security_full_at_days": 10,
+        "farm_food_coverage_minimum": 1.0,
         "base_attractiveness": 0.4,
         "food_attractiveness": 0.95,
         "water_attractiveness": 0.95,
