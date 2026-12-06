@@ -1,4 +1,5 @@
 import hashlib
+import json
 import math
 import random
 from pathlib import Path
@@ -8,6 +9,7 @@ from probability_config import CHANCE_MIN
 from probability_engine import run_chain
 from simulation_engine import StructuredAction
 from world_state import generate_initial_world_state
+import tools.harness as harness_module
 from tools.harness import (
     BOT_NAMES,
     _aggregate_stance_distributions,
@@ -24,6 +26,7 @@ from tools.harness import (
     _run_game,
     _write_play_outputs,
     _write_world_sim_acceptance,
+    _build_parser,
     build_sweep_rows,
     build_plan_sweep_rows,
     run_play,
@@ -145,6 +148,74 @@ def test_tiny_play_report_json_is_byte_deterministic(tmp_path):
     _write_play_outputs(second, report_b, rows_b)
 
     assert (first / "report.json").read_bytes() == (second / "report.json").read_bytes()
+
+
+def test_play_saves_each_completed_game_and_accepts_time_limit(tmp_path):
+    completed = []
+    report, _ = run_play(
+        games=1,
+        days=1,
+        players=[1],
+        bots=["careful"],
+        replan=1,
+        workers=1,
+        lite=True,
+        lockstep=False,
+        out_dir=tmp_path,
+        time_limit_minutes=1,
+        on_game_complete=lambda game, elapsed, count, total: completed.append(
+            (game["seed"], elapsed, count, total)
+        ),
+    )
+    saved_game = tmp_path / "games" / "careful_k1_seed1.json"
+    payload = json.loads(saved_game.read_text(encoding="utf-8"))
+
+    assert completed[0][0] == 1
+    assert completed[0][1] >= 0
+    assert completed[0][2:] == (1, 1)
+    assert payload["result"]["seed"] == 1
+    assert payload["elapsed_seconds"] >= 0
+    assert report["configuration"]["completed_games"] == 1
+    assert report["configuration"]["time_limit_reached"] is False
+
+    args = _build_parser().parse_args([
+        "play",
+        "--time-limit-minutes",
+        "2.5",
+    ])
+    assert args.time_limit_minutes == 2.5
+
+
+def test_play_time_limit_reports_only_finished_games(tmp_path, monkeypatch):
+    real_run_game = _run_game
+    clock = [0.0]
+
+    def run_then_expire(payload):
+        result = real_run_game(payload)
+        clock[0] += 31.0
+        return result
+
+    monkeypatch.setattr(harness_module, "_run_game", run_then_expire)
+    monkeypatch.setattr(harness_module.time, "perf_counter", lambda: clock[0])
+
+    report, rows = run_play(
+        games=2,
+        days=1,
+        players=[1],
+        bots=["careful"],
+        replan=1,
+        workers=1,
+        lite=True,
+        out_dir=tmp_path,
+        time_limit_minutes=0.5,
+    )
+
+    assert len(rows) == 1
+    assert report["groups"][0]["games"] == 1
+    assert report["configuration"]["completed_games"] == 1
+    assert report["configuration"]["time_limit_reached"] is True
+    assert (tmp_path / "games" / "careful_k1_seed1.json").exists()
+    assert not (tmp_path / "games" / "careful_k1_seed2.json").exists()
 
 
 def test_world_pause_rate_bounds_player_interrupt_rate():

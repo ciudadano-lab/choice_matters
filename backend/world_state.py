@@ -756,6 +756,59 @@ def _sync_river_bridges(
         ]
 
 
+def _has_current_environment_profiles(
+    districts: list[dict[str, Any]],
+    locations: list[dict[str, Any]],
+) -> bool:
+    required_stats = ("soil", "water_access", "cold", "contamination")
+
+    def has_profile(record: dict[str, Any], *, location: bool) -> bool:
+        profile = record.get("environment")
+        if not isinstance(profile, dict):
+            return False
+        if any(
+            isinstance(profile.get(stat), bool)
+            or not isinstance(profile.get(stat), (int, float))
+            or not math.isfinite(float(profile[stat]))
+            or not 0.0 <= float(profile[stat]) <= 1.0
+            for stat in required_stats
+        ):
+            return False
+        return not location or "riverDistance" in profile
+
+    return all(has_profile(district, location=False) for district in districts) and all(
+        has_profile(location, location=True) for location in locations
+    )
+
+
+def _road_network_matches_rivers(
+    road_network: Any,
+    river_cells: set[tuple[int, int]],
+    river_paths: list[list[tuple[int, int]]],
+    river_crossing_cost: float,
+) -> bool:
+    if not isinstance(road_network, dict) or road_network.get("version") != 3:
+        return False
+    if road_network.get("lite") is True:
+        return False
+    stored_river_cells = {
+        tuple(cell)
+        for cell in road_network.get("riverCells", [])
+        if isinstance(cell, list) and len(cell) == 2
+    }
+    stored_river_paths = [
+        [tuple(cell) for cell in path]
+        for path in road_network.get("riverPaths", [])
+        if isinstance(path, list)
+    ]
+    return (
+        stored_river_cells == river_cells
+        and stored_river_paths == river_paths
+        and road_network.get("riverCrossingCost") == river_crossing_cost
+        and isinstance(road_network.get("bridges"), list)
+    )
+
+
 def _ensure_river_and_environment(world_state: "WorldState") -> bool:
     environment_content = load_environment_content()
     grid = world_state.cityLayout.get("gridSize", GRID_SIZE)
@@ -796,6 +849,46 @@ def _ensure_river_and_environment(world_state: "WorldState") -> bool:
     )
     changed = False
     has_grid_locations = _has_grid_locations(world_state.locations, grid)
+    rivers = _river_cell_set(world_state.geography)
+    river_paths = [
+        [
+            (cell[0], cell[1])
+            for cell in feature.get("cells", [])
+            if isinstance(cell, list) and len(cell) == 2
+        ]
+        for feature in world_state.geography
+        if feature.get("type") == "river"
+    ]
+    if (
+        valid_main_river
+        and all(
+            not isinstance(location.get("district"), str)
+            or location.get("district") in known_districts
+            for location in world_state.locations
+        )
+        and _has_current_environment_profiles(districts, world_state.locations)
+        and all(
+            isinstance(feature.get("bridges"), list)
+            for feature in world_state.geography
+            if feature.get("type") == "river"
+        )
+        and (
+            not world_state.locations
+            or not has_grid_locations
+            or _road_network_matches_rivers(
+                world_state.cityLayout.get("roadNetwork"),
+                rivers,
+                river_paths,
+                environment_content.river.road_crossing_cost,
+            )
+            or (
+                isinstance(world_state.cityLayout.get("roadNetwork"), dict)
+                and world_state.cityLayout["roadNetwork"].get("lite") is True
+            )
+        )
+    ):
+        return False
+
     if not valid_main_river and has_grid_locations:
         generated_rivers = generate_river_features(
             world_state.locations,
@@ -811,55 +904,31 @@ def _ensure_river_and_environment(world_state: "WorldState") -> bool:
         ] + generated_rivers
         changed = True
 
-    before_districts = copy.deepcopy(world_state.cityLayout.get("districts", []))
-    before_locations = [
-        copy.deepcopy(location.get("environment"))
-        for location in world_state.locations
-    ]
-    apply_environment_profiles(
-        world_state.cityLayout.get("districts", []),
-        world_state.locations,
-        [
-            feature
-            for feature in world_state.geography
-            if feature.get("type") == "river"
-        ],
-        world_state.seed,
-    )
-    if (
-        before_districts != world_state.cityLayout.get("districts", [])
-        or before_locations
-        != [location.get("environment") for location in world_state.locations]
-    ):
+    if not _has_current_environment_profiles(districts, world_state.locations) or not valid_main_river:
+        apply_environment_profiles(
+            world_state.cityLayout.get("districts", []),
+            world_state.locations,
+            [
+                feature
+                for feature in world_state.geography
+                if feature.get("type") == "river"
+            ],
+            world_state.seed,
+        )
         changed = True
 
-    rivers = _river_cell_set(world_state.geography)
-    river_paths = [
-        [
-            (cell[0], cell[1])
-            for cell in feature.get("cells", [])
-            if isinstance(cell, list) and len(cell) == 2
-        ]
-        for feature in world_state.geography
-        if feature.get("type") == "river"
-    ]
     road_network = world_state.cityLayout.get("roadNetwork")
     if world_state.locations and _has_grid_locations(world_state.locations, grid):
-        stored_river_paths = [
-            [tuple(cell) for cell in path]
-            for path in road_network.get("riverPaths", [])
-            if isinstance(path, list)
-        ] if isinstance(road_network, dict) else []
         if (
-            not isinstance(road_network, dict)
-            or road_network.get("version") != 3
-            or {
-                tuple(cell)
-                for cell in road_network.get("riverCells", [])
-                if isinstance(cell, list) and len(cell) == 2
-            }
-            != rivers
-            or stored_river_paths != river_paths
+            isinstance(road_network, dict)
+            and road_network.get("lite") is True
+        ):
+            return changed
+        if not _road_network_matches_rivers(
+            road_network,
+            rivers,
+            river_paths,
+            environment_content.river.road_crossing_cost,
         ):
             road_network = generate_road_network(
                 world_state.locations,
@@ -874,6 +943,8 @@ def _ensure_river_and_environment(world_state: "WorldState") -> bool:
             )
             world_state.cityLayout["roadNetwork"] = road_network
             changed = True
+        if not isinstance(road_network, dict):
+            return changed
         _sync_river_bridges(
             world_state.geography,
             road_network,
@@ -1999,19 +2070,24 @@ class WorldState:
         self.rumoredWorld = rumored_world
 
     @classmethod
-    def from_dict(cls, raw: dict[str, Any]) -> "WorldState":
-        raw = copy.deepcopy(raw)
+    def from_dict(
+        cls,
+        raw: dict[str, Any],
+        *,
+        _copy_input: bool = True,
+    ) -> "WorldState":
         food_economy_version = _coerce_int(raw.get("foodEconomyVersion"), 0)
         if food_economy_version < 0:
             raise ValueError("World foodEconomyVersion must be non-negative.")
+        clone = copy.deepcopy if _copy_input else lambda value: value
         state = cls(
             currentTime=_coerce_str(raw.get("currentTime"), "00:00"),
             currentDay=_coerce_int(raw.get("currentDay"), 1),
             weather=_coerce_str(raw.get("weather"), "clear"),
-            geography=_coerce_list(raw.get("geography"), []),
-            locations=_coerce_list(raw.get("locations"), []),
-            players=_coerce_list(raw.get("players"), []),
-            factions=_coerce_list(raw.get("factions"), []),
+            geography=clone(_coerce_list(raw.get("geography"), [])),
+            locations=clone(_coerce_list(raw.get("locations"), [])),
+            players=clone(_coerce_list(raw.get("players"), [])),
+            factions=clone(_coerce_list(raw.get("factions"), [])),
             settlements=[
                 normalize_settlement_record(
                     item,
@@ -2030,27 +2106,35 @@ class WorldState:
                 for item in _coerce_list(raw.get("herds"), [])
             ],
             npcs={
-                str(npc_id): copy.deepcopy(npc)
+                str(npc_id): clone(npc)
                 for npc_id, npc in _coerce_dict(raw.get("npcs"), {}).items()
                 if isinstance(npc, dict)
             },
-            resources=_coerce_dict(raw.get("resources"), {}),
-            activeEvents=_coerce_list(raw.get("activeEvents"), []),
-            internalEvents=_coerce_list(raw.get("internalEvents"), []),
-            discoveredInformation=_coerce_list(raw.get("discoveredInformation"), []),
-            rumors=_coerce_list(raw.get("rumors"), []),
-            worldHistory=_coerce_list(raw.get("worldHistory"), []),
-            relationships=_coerce_list(raw.get("relationships"), []),
-            agreements=_coerce_list(raw.get("agreements"), []),
+            resources=clone(_coerce_dict(raw.get("resources"), {})),
+            activeEvents=clone(_coerce_list(raw.get("activeEvents"), [])),
+            internalEvents=clone(_coerce_list(raw.get("internalEvents"), [])),
+            discoveredInformation=clone(
+                _coerce_list(raw.get("discoveredInformation"), [])
+            ),
+            rumors=clone(_coerce_list(raw.get("rumors"), [])),
+            worldHistory=clone(_coerce_list(raw.get("worldHistory"), [])),
+            relationships=clone(_coerce_list(raw.get("relationships"), [])),
+            agreements=clone(_coerce_list(raw.get("agreements"), [])),
             seed=_coerce_int(raw.get("seed"), 7),
             foodEconomyVersion=food_economy_version,
-            emergentTemplates=_coerce_list(raw.get("emergentTemplates"), []),
-            poiTemplates=_coerce_list(raw.get("poiTemplates"), []),
-            cityLayout=_coerce_dict(raw.get("cityLayout"), {}),
-            actualWorld=_coerce_dict(raw.get("actualWorld"), {}),
-            playerKnownWorld=_coerce_dict(raw.get("playerKnownWorld"), {}),
-            rumoredWorld=_coerce_dict(raw.get("rumoredWorld"), {}),
-            proposedDiscoveries=_coerce_list(raw.get("proposedDiscoveries"), []),
+            emergentTemplates=clone(
+                _coerce_list(raw.get("emergentTemplates"), [])
+            ),
+            poiTemplates=clone(_coerce_list(raw.get("poiTemplates"), [])),
+            cityLayout=clone(_coerce_dict(raw.get("cityLayout"), {})),
+            actualWorld=clone(_coerce_dict(raw.get("actualWorld"), {})),
+            playerKnownWorld=clone(
+                _coerce_dict(raw.get("playerKnownWorld"), {})
+            ),
+            rumoredWorld=clone(_coerce_dict(raw.get("rumoredWorld"), {})),
+            proposedDiscoveries=clone(
+                _coerce_list(raw.get("proposedDiscoveries"), [])
+            ),
         )
         sync_settlement_locations(state)
         state.playerKnownWorld.setdefault("factions", [])
@@ -2112,6 +2196,41 @@ class WorldState:
             "playerKnownWorld": copy.deepcopy(self.playerKnownWorld),
             "rumoredWorld": copy.deepcopy(self.rumoredWorld),
             "proposedDiscoveries": copy.deepcopy(self.proposedDiscoveries),
+        }
+
+    def _to_dict_shallow(self) -> dict[str, Any]:
+        return {
+            "currentTime": self.currentTime,
+            "currentDay": self.currentDay,
+            "currentSeason": self.currentSeason,
+            "currentYear": self.currentYear,
+            "dayOfYear": self.dayOfYear,
+            "weather": self.weather,
+            "geography": self.geography,
+            "locations": self.locations,
+            "players": self.players,
+            "factions": self.factions,
+            "settlements": self.settlements,
+            "farms": self.farms,
+            "herds": self.herds,
+            "npcs": self.npcs,
+            "resources": self.resources,
+            "activeEvents": self.activeEvents,
+            "internalEvents": self.internalEvents,
+            "discoveredInformation": self.discoveredInformation,
+            "rumors": self.rumors,
+            "worldHistory": self.worldHistory,
+            "relationships": self.relationships,
+            "agreements": self.agreements,
+            "seed": self.seed,
+            "foodEconomyVersion": self.foodEconomyVersion,
+            "emergentTemplates": self.emergentTemplates,
+            "poiTemplates": self.poiTemplates,
+            "cityLayout": self.cityLayout,
+            "actualWorld": self.actualWorld,
+            "playerKnownWorld": self.playerKnownWorld,
+            "rumoredWorld": self.rumoredWorld,
+            "proposedDiscoveries": self.proposedDiscoveries,
         }
 
     def apply_to_room_state(self, room_state: dict[str, Any]) -> dict[str, Any]:

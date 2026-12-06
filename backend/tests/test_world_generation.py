@@ -1,6 +1,7 @@
 import copy
 
 import road_network as road_routes
+import world_state as world_state_module
 from game_data import fresh_room_state
 from simulation_engine import StructuredAction, SimulationEngine
 from world_state import LOCATION_RESOURCE_PROFILES, WorldState, _assign_coordinates, _make_location, _generate_districts, generate_initial_world_state, materialize_poi, settlement_tier
@@ -36,6 +37,39 @@ def test_generate_initial_world_state_has_three_layers():
 
     assert world.poiTemplates
     assert any(template["name"] == "The Red Door" for template in world.poiTemplates)
+
+
+def test_from_dict_skips_current_river_environment_and_road_generation(monkeypatch):
+    world = generate_initial_world_state([], seed=11)
+    state = world.to_dict()
+    original_state = copy.deepcopy(state)
+
+    def unexpected_regeneration(*args, **kwargs):
+        raise AssertionError("Current generated geography should not be regenerated.")
+
+    monkeypatch.setattr(
+        world_state_module,
+        "generate_river_features",
+        unexpected_regeneration,
+    )
+    monkeypatch.setattr(
+        world_state_module,
+        "apply_environment_profiles",
+        unexpected_regeneration,
+    )
+    monkeypatch.setattr(
+        world_state_module,
+        "generate_road_network",
+        unexpected_regeneration,
+    )
+
+    restored = WorldState.from_dict(state)
+
+    restored_state = restored.to_dict()
+    assert restored_state["geography"] == state["geography"]
+    assert restored_state["locations"] == state["locations"]
+    assert restored_state["cityLayout"] == state["cityLayout"]
+    assert state == original_state
 
 
 def test_materialize_poi_adds_a_discovered_location():

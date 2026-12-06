@@ -361,7 +361,7 @@ class SettlementTick:
         if not farms:
             return 0
 
-        state = world.to_dict()
+        state = world._to_dict_shallow()
         return sum(
             farm_daily_harvest(
                 farm,

@@ -7,13 +7,14 @@ import hashlib
 import json
 import math
 import multiprocessing
+import os
 import random
 import statistics
 import sys
 import time
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
@@ -100,7 +101,7 @@ def _mark_lite_road_network(state: WorldState | dict[str, Any], lite: bool) -> N
         return
     # WorldState.from_dict rebuilds a missing network; the engine and tick do not read it.
     city_layout = state.cityLayout if isinstance(state, WorldState) else state.setdefault("cityLayout", {})
-    city_layout["roadNetwork"] = {"version": 2}
+    city_layout["roadNetwork"] = {"version": 2, "lite": True}
 
 
 def _is_alive(player: dict[str, Any]) -> bool:
@@ -1028,9 +1029,14 @@ def run_play(
     workers: int = 1,
     lite: bool = True,
     lockstep: bool = False,
+    out_dir: Path | None = None,
+    time_limit_minutes: float | None = None,
+    on_game_complete: Callable[[dict[str, Any], float, int, int], None] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     if games <= 0 or days <= 0 or replan <= 0 or workers <= 0:
         raise ValueError("games, days, replan, and workers must be positive")
+    if time_limit_minutes is not None and time_limit_minutes <= 0:
+        raise ValueError("time_limit_minutes must be positive")
     if not players or any(player_count not in (1, 2, 3, 4) for player_count in players):
         raise ValueError("players must contain values from 1 through 4")
     if not bots or any(bot not in BOT_NAMES for bot in bots):
@@ -1050,14 +1056,83 @@ def run_play(
         for player_count in players
         for seed in range(1, games + 1)
     ]
+    started_at = time.perf_counter()
+    deadline = (
+        started_at + time_limit_minutes * 60
+        if time_limit_minutes is not None
+        else None
+    )
+    results: list[dict[str, Any]] = []
+
+    def record_result(
+        result: dict[str, Any],
+        game_started: float,
+    ) -> None:
+        results.append(result)
+        game_elapsed = time.perf_counter() - game_started
+        if out_dir is not None:
+            _write_completed_game(out_dir, result, game_elapsed)
+        if on_game_complete is not None:
+            on_game_complete(result, game_elapsed, len(results), len(payloads))
+
     if workers == 1:
-        results = [_run_game(payload) for payload in payloads]
+        for payload in payloads:
+            if deadline is not None and time.perf_counter() >= deadline:
+                break
+            game_started = time.perf_counter()
+            record_result(_run_game(payload), game_started)
     else:
-        with ProcessPoolExecutor(
+        executor = ProcessPoolExecutor(
             max_workers=workers,
             mp_context=multiprocessing.get_context("spawn"),
-        ) as executor:
-            results = list(executor.map(_run_game, payloads))
+        )
+        pending: dict[Any, tuple[dict[str, Any], float]] = {}
+        next_payload = 0
+        timed_out = False
+        try:
+            while next_payload < len(payloads) or pending:
+                while (
+                    next_payload < len(payloads)
+                    and len(pending) < workers
+                    and (deadline is None or time.perf_counter() < deadline)
+                ):
+                    payload = payloads[next_payload]
+                    next_payload += 1
+                    game_started = time.perf_counter()
+                    pending[executor.submit(_run_game, payload)] = (
+                        payload,
+                        game_started,
+                    )
+
+                if not pending:
+                    break
+                timeout = (
+                    max(0.0, deadline - time.perf_counter())
+                    if deadline is not None
+                    else None
+                )
+                completed, _ = wait(
+                    pending,
+                    timeout=timeout,
+                    return_when=FIRST_COMPLETED,
+                )
+                if not completed:
+                    timed_out = True
+                    break
+                for future in completed:
+                    _payload, game_started = pending.pop(future)
+                    record_result(future.result(), game_started)
+        finally:
+            if timed_out:
+                for future in pending:
+                    future.cancel()
+                terminate_workers = getattr(executor, "terminate_workers", None)
+                if callable(terminate_workers):
+                    terminate_workers()
+                else:
+                    executor.shutdown(wait=True, cancel_futures=True)
+            else:
+                executor.shutdown(wait=True)
 
     results.sort(key=lambda item: (item["bot"], item["players"], item["seed"]))
     report = _aggregate(
@@ -1069,6 +1144,14 @@ def run_play(
         replan=replan,
         lite=lite,
         lockstep=lockstep,
+    )
+    report["configuration"]["requested_games"] = len(payloads)
+    report["configuration"]["completed_games"] = len(results)
+    report["configuration"]["time_limit_minutes"] = time_limit_minutes
+    report["configuration"]["time_limit_reached"] = (
+        deadline is not None
+        and len(results) < len(payloads)
+        and time.perf_counter() >= deadline
     )
     rows = [
         row
@@ -2021,6 +2104,30 @@ def _write_play_outputs(
         writer.writerows(rows)
 
 
+def _write_completed_game(
+    out_dir: Path,
+    game: dict[str, Any],
+    elapsed_seconds: float,
+) -> None:
+    game_dir = out_dir / "games"
+    game_dir.mkdir(parents=True, exist_ok=True)
+    filename = (
+        f"{game['bot']}_k{game['players']}_seed{game['seed']}.json"
+    )
+    destination = game_dir / filename
+    temporary = destination.with_suffix(".json.tmp")
+    with temporary.open("w", encoding="utf-8", newline="\n") as handle:
+        json.dump(
+            {"elapsed_seconds": elapsed_seconds, "result": game},
+            handle,
+            indent=2,
+            sort_keys=True,
+            allow_nan=False,
+        )
+        handle.write("\n")
+    os.replace(temporary, destination)
+
+
 def _print_play_report(report: dict[str, Any], elapsed: float, game_count: int) -> None:
     print("bot        K  window  world_pause  player_interrupt  pause_gap(mean/median/p10/p90)  zero_pause  gate  near_miss  encounters  injuries  deaths  health/stamina/stress/hunger/thirst  food/water")
     for group in report["groups"]:
@@ -2722,6 +2829,12 @@ def _build_parser() -> argparse.ArgumentParser:
     play.add_argument("--bots", default=",".join(BOT_NAMES))
     play.add_argument("--replan", type=int, default=7)
     play.add_argument("--workers", type=int, default=1)
+    play.add_argument(
+        "--time-limit-minutes",
+        type=float,
+        default=None,
+        help="Stop launching games after this many minutes and report completed games.",
+    )
     play.add_argument("--out", type=Path, default=_default_out())
     lite_group = play.add_mutually_exclusive_group()
     lite_group.add_argument("--lite", dest="lite", action="store_true", default=True)
@@ -2852,7 +2965,16 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--players values must be 1, 2, 3, or 4")
     if any(bot not in BOT_NAMES for bot in bots):
         parser.error(f"--bots values must be {', '.join(BOT_NAMES)}")
-    if args.games <= 0 or args.days <= 0 or args.replan <= 0 or args.workers <= 0:
+    if (
+        args.games <= 0
+        or args.days <= 0
+        or args.replan <= 0
+        or args.workers <= 0
+        or (
+            args.time_limit_minutes is not None
+            and args.time_limit_minutes <= 0
+        )
+    ):
         parser.error("--games, --days, --replan, and --workers must be positive")
 
     if args.check_determinism:
@@ -2869,6 +2991,20 @@ def main(argv: list[str] | None = None) -> int:
         print(f"PASS --check-determinism ({min(args.games, 3)} seeded games per group)")
 
     start = time.perf_counter()
+
+    def report_game_progress(
+        game: dict[str, Any],
+        game_elapsed: float,
+        completed_count: int,
+        total_count: int,
+    ) -> None:
+        print(
+            f"Finished game bot={game['bot']} players={game['players']} "
+            f"seed={game['seed']} elapsed={game_elapsed:.2f}s "
+            f"({completed_count}/{total_count})",
+            flush=True,
+        )
+
     report, rows = run_play(
         games=args.games,
         days=args.days,
@@ -2878,10 +3014,18 @@ def main(argv: list[str] | None = None) -> int:
         workers=args.workers,
         lite=args.lite,
         lockstep=args.lockstep,
+        out_dir=args.out,
+        time_limit_minutes=args.time_limit_minutes,
+        on_game_complete=report_game_progress,
     )
     elapsed = time.perf_counter() - start
     _write_play_outputs(args.out, report, rows)
     _print_play_report(report, elapsed, args.games * len(players) * len(bots))
+    if report["configuration"]["time_limit_reached"]:
+        print(
+            "Time limit reached; report includes "
+            f"{report['configuration']['completed_games']} completed games."
+        )
     print(f"Wrote {args.out / 'report.json'} and {args.out / 'per_day.csv'}")
     return 0
 

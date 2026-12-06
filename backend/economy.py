@@ -126,7 +126,9 @@ def apply_action_yield(state_before: Any, result: Any, action: Any) -> Any:
     if getattr(result, "rejected", False) or getattr(result, "physicallyImpossible", False):
         return result
 
-    if hasattr(state_before, "to_dict"):
+    if hasattr(state_before, "_to_dict_shallow"):
+        state_before = state_before._to_dict_shallow()
+    elif hasattr(state_before, "to_dict"):
         state_before = state_before.to_dict()
     before_world = (
         state_before.get("world_state", state_before)

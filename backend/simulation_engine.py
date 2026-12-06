@@ -144,9 +144,14 @@ class SimulationEngine:
         actor_id: str,
         policy: dict[str, Any],
         day_index: int,
+        *,
+        _owned_world: bool = False,
     ) -> SimulationResult:
         """Resolve one internal tactical day from the player's strategic policy."""
-        raw_state = world_state.to_dict() if hasattr(world_state, "to_dict") else world_state
+        if _owned_world and hasattr(world_state, "_to_dict_shallow"):
+            raw_state = world_state._to_dict_shallow()
+        else:
+            raw_state = world_state.to_dict() if hasattr(world_state, "to_dict") else world_state
         player = self._get_player(raw_state, actor_id)
         location = resolve_location_id(raw_state, player.get("location")) if player else None
         if not location:
@@ -304,7 +309,12 @@ class SimulationEngine:
             timeCost=0,
             resourceCost={},
         )
-        result = self.apply(world_state, action, rules="current")
+        result = self.apply(
+            world_state,
+            action,
+            rules="current",
+            _copy_state=not _owned_world,
+        )
         apply_action_yield(world_state, result, action)
         self.apply_rest_recovery(result, actor_id)
         result.resolvedAction = action
@@ -392,10 +402,20 @@ class SimulationEngine:
         action: StructuredAction,
         *,
         rules: Literal["legacy", "current"] = "legacy",
+        _copy_state: bool = True,
     ) -> SimulationResult:
         if rules not in {"legacy", "current"}:
             raise ValueError(f"Unsupported action rules: {rules}")
-        raw_state = copy.deepcopy(world_state.to_dict() if hasattr(world_state, "to_dict") else world_state)
+        if _copy_state:
+            raw_state = copy.deepcopy(
+                world_state.to_dict()
+                if hasattr(world_state, "to_dict")
+                else world_state
+            )
+        elif hasattr(world_state, "_to_dict_shallow"):
+            raw_state = world_state._to_dict_shallow()
+        else:
+            raw_state = world_state
         if "world_state" not in raw_state:
             raw_state = {"world_state": raw_state}
         state = raw_state["world_state"]

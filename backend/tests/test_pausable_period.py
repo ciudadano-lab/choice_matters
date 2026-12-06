@@ -459,6 +459,7 @@ def test_choices_can_differ_between_primary_and_ambient_encounters(monkeypatch):
 
 def test_ambient_commit_skips_discovery_and_tactical_side_effects(monkeypatch):
     world = _world(8, outdoors=True)
+    original = WorldState.from_dict(world)
     action = StructuredAction(
         actionId="ambient-noise-noop",
         actionType="ambient_noise",
@@ -472,20 +473,24 @@ def test_ambient_commit_skips_discovery_and_tactical_side_effects(monkeypatch):
     def unexpected_call(*args, **kwargs):
         raise AssertionError("ambient_noise must not trigger player discovery side effects")
 
+    def unexpected_normalization(*args, **kwargs):
+        raise AssertionError("ambient_noise must not normalize an unchanged world")
+
     monkeypatch.setattr(
         world_tick_module._information_layer,
         "record_action_discoveries",
         unexpected_call,
     )
     monkeypatch.setattr(tick, "_apply_tactical_side_effects", unexpected_call)
+    monkeypatch.setattr(WorldState, "from_dict", unexpected_normalization)
 
     updated = tick._commit_policy_result(
-        WorldState.from_dict(world),
+        original,
         result,
         action,
         "player_1",
         None,
     )
 
-    assert updated.to_dict() == WorldState.from_dict(result.updatedWorldState).to_dict()
+    assert updated is original
 

@@ -257,6 +257,12 @@ def _choice_for_pending(
     return True, choice
 
 
+def _copy_world_state(world_state: WorldState | dict[str, Any]) -> WorldState:
+    if isinstance(world_state, WorldState):
+        return copy.deepcopy(world_state)
+    return WorldState.from_dict(world_state)
+
+
 class WorldTick:
     def __init__(
         self,
@@ -317,13 +323,22 @@ class WorldTick:
         run_autopilot: bool = True,
         room_state: dict[str, Any] | None = None,
     ) -> WorldState:
-        state = (
-            world_state.to_dict()
-            if hasattr(world_state, "to_dict")
-            else copy.deepcopy(world_state)
+        world = _copy_world_state(world_state)
+        return self._advance_slot_in_place(
+            world,
+            event_queue,
+            run_autopilot=run_autopilot,
+            room_state=room_state,
         )
-        world = WorldState.from_dict(state)
 
+    def _advance_slot_in_place(
+        self,
+        world: WorldState,
+        event_queue: WorldEventQueue,
+        *,
+        run_autopilot: bool = True,
+        room_state: dict[str, Any] | None = None,
+    ) -> WorldState:
         current_slot = self.slot_name_for_time(world.currentTime)
         slot_index = next(
             (index for index, (slot_name, _) in enumerate(TIME_SLOTS) if slot_name == current_slot),
@@ -340,6 +355,7 @@ class WorldTick:
                 hours=8,
                 run_autopilot=False,
                 room_state=room_state,
+                _owned_world=True,
             )
         world.currentTime = next_time
         return world
@@ -367,7 +383,10 @@ class WorldTick:
         return None
 
     def _is_outdoors(self, world: WorldState, player: dict[str, Any]) -> bool:
-        location_id = resolve_location_id(world.to_dict(), player.get("location"))
+        location_id = resolve_location_id(
+            {"locations": world.locations},
+            player.get("location"),
+        )
         location = self._find_location(world, location_id)
         if location is None:
             return True
@@ -511,13 +530,7 @@ class WorldTick:
         choices: dict[str, Any] | None = None,
     ) -> tuple[WorldState, PausedRun | None]:
         self.last_resolved_encounters = []
-        world = WorldState.from_dict(
-            copy.deepcopy(
-                world_state.to_dict()
-                if hasattr(world_state, "to_dict")
-                else world_state
-            )
-        )
+        world = _copy_world_state(world_state)
         period_days = max(1, int(period_days))
         decisions = copy.deepcopy(choices or {})
         if paused_run is None:
@@ -571,7 +584,7 @@ class WorldTick:
             current_day_results.extend(current_slot_results)
             current_slot_results = []
             old_day = world.currentDay
-            world = self.advance_slot(
+            world = self._advance_slot_in_place(
                 world,
                 event_queue,
                 run_autopilot=False,
@@ -643,7 +656,7 @@ class WorldTick:
             )
             current_day_results.extend(slot_records)
             old_day = world.currentDay
-            world = self.advance_slot(
+            world = self._advance_slot_in_place(
                 world,
                 event_queue,
                 run_autopilot=False,
@@ -690,7 +703,7 @@ class WorldTick:
     @staticmethod
     def _world_state_hash(world: WorldState) -> str:
         serialized = json.dumps(
-            world.to_dict(),
+            world._to_dict_shallow(),
             sort_keys=True,
             separators=(",", ":"),
             ensure_ascii=False,
@@ -714,7 +727,7 @@ class WorldTick:
 
     def _make_run_id(self, world: WorldState, period_days: int) -> str:
         serialized = json.dumps(
-            world.to_dict(),
+            world._to_dict_shallow(),
             sort_keys=True,
             separators=(",", ":"),
             ensure_ascii=False,
@@ -790,6 +803,7 @@ class WorldTick:
                     actor_id,
                     policy,
                     world.currentDay,
+                    _owned_world=True,
                 )
                 action = result.resolvedAction
                 world = self._commit_policy_result(
@@ -839,7 +853,10 @@ class WorldTick:
                 or not self._is_outdoors(world, player)
             ):
                 continue
-            location_id = resolve_location_id(world.to_dict(), player.get("location"))
+            location_id = resolve_location_id(
+                {"locations": world.locations},
+                player.get("location"),
+            )
             if location_id is None:
                 continue
             status_before = len(player.get("statusEffects", []))
@@ -854,7 +871,12 @@ class WorldTick:
                 },
                 timeCost=0,
             )
-            result = engine.apply(world, ambient_action, rules="current")
+            result = engine.apply(
+                world,
+                ambient_action,
+                rules="current",
+                _copy_state=False,
+            )
             world = self._commit_policy_result(
                 world,
                 result,
@@ -894,6 +916,8 @@ class WorldTick:
         actor_id: str,
         room_state: dict[str, Any] | None,
     ) -> WorldState:
+        if result.actionType == "ambient_noise":
+            return world
         if action is not None:
             self.apply_faction_relationship_changes(result, action)
         if result.actionType == "establish_settlement" and action is not None:
@@ -916,8 +940,12 @@ class WorldTick:
                 parameters=action.parameters,
                 outcome_tier=result.outcomeTier,
             )
-        world = WorldState.from_dict(result.updatedWorldState)
+        world = WorldState.from_dict(
+            result.updatedWorldState,
+            _copy_input=False,
+        )
         if result.actionType != "ambient_noise":
+            result.updatedWorldState["players"] = copy.deepcopy(world.players)
             self._apply_tactical_side_effects(world, result, actor_id, room_state)
         return world
 
@@ -1010,7 +1038,7 @@ class WorldTick:
                 record["encounterResolutionSkipped"] = reason or "resolution_skipped"
                 continue
             updated_state, apply_reason = apply_pending_encounter(
-                world.to_dict(),
+                world._to_dict_shallow(),
                 item.player_id,
                 outcome,
             )
@@ -1338,9 +1366,30 @@ class WorldTick:
         hours: int = 24,
         run_autopilot: bool = True,
         room_state: dict[str, Any] | None = None,
+        _owned_world: bool = False,
     ) -> WorldState:
-        state = copy.deepcopy(world_state.to_dict() if hasattr(world_state, "to_dict") else world_state)
-        world = WorldState.from_dict(state)
+        world = (
+            world_state
+            if _owned_world and isinstance(world_state, WorldState)
+            else _copy_world_state(world_state)
+        )
+        return self._advance_world_in_place(
+            world,
+            event_queue,
+            hours=hours,
+            run_autopilot=run_autopilot,
+            room_state=room_state,
+        )
+
+    def _advance_world_in_place(
+        self,
+        world: WorldState,
+        event_queue: WorldEventQueue,
+        *,
+        hours: int,
+        run_autopilot: bool,
+        room_state: dict[str, Any] | None,
+    ) -> WorldState:
         prior_active_events = {
             self._thread_event_signature(event)
             for event in world.activeEvents
@@ -1697,7 +1746,7 @@ class WorldTick:
             source = "direct_observation" if result.actionType == "search" else "survivor_report"
             actor = next((player for player in world.players if player.get("id") == actor_id), None)
             target_location = resolve_location_id(
-                world.to_dict(),
+                {"locations": world.locations},
                 actor.get("location"),
             ) if actor else None
             if target_location is None:
@@ -2199,7 +2248,7 @@ class WorldTick:
                         None,
                     )
                     player_location = resolve_location_id(
-                        world.to_dict(),
+                        {"locations": world.locations},
                         player.get("location") if player else None,
                     )
                     settlement_location = settlement.get(
