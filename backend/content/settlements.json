@@ -29,11 +29,17 @@
     "starting_assets": {
       "food_stores": 80,
       "farms_per_settlement": 2,
-      "farm_size": 1,
+      "farm_size": 2,
+      "marginal_fit_threshold": 0.9,
+      "marginal_farm_size": 2,
       "farm_quality": 1.0,
-      "farm_crop_candidates": ["staple_grain"],
+      "farm_crop_candidates": ["barley", "beans", "rice"],
       "herd_species_candidates": ["goat"],
       "herd_count": 2
+    },
+    "npc_farming": {
+      "weekly_chance": 0.95,
+      "max_new_farms_per_settlement_per_week": 1
     },
     "raids": {
       "food_loss": 2,

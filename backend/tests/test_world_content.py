@@ -89,7 +89,7 @@ def test_current_worlds_start_with_fitting_food_assets_without_moving_locations(
     from animals_content import load_animals_content
     from animals_system import herd_capacity
     from crops_content import load_crops_content
-    from farm_system import crop_fit
+    from farm_system import best_fitting_crop, crop_fit
     from game_data import fresh_room_state
 
     content = load_world_content().settlements.defaults
@@ -126,6 +126,13 @@ def test_current_worlds_start_with_fitting_food_assets_without_moving_locations(
             location_id = settlement["location_id"]
             location = locations[location_id]
             assert settlement["stores"]["food"] == content.starting_assets.food_stores
+            best_crop = best_fitting_crop(
+                content.starting_assets.farm_crop_candidates,
+                location["environment"],
+                world.currentSeason,
+                crops,
+            )
+            assert best_crop is not None
             farms = [
                 farm for farm in world.farms
                 if farm["location_id"] == location_id
@@ -139,6 +146,16 @@ def test_current_worlds_start_with_fitting_food_assets_without_moving_locations(
             for farm in farms:
                 crop = crops.crop_by_id(farm["crop"])
                 assert crop is not None
+                assert crop.id == best_crop[0].id
+                expected_size = (
+                    content.starting_assets.marginal_farm_size
+                    if best_crop[1] < content.starting_assets.marginal_fit_threshold
+                    else content.starting_assets.farm_size
+                )
+                assert farm["size"] == expected_size
+                assert crop.base_yield_per_size * max(
+                    crop.season_yield_multipliers.values()
+                ) <= 1.5
                 assert crop_fit(
                     crop,
                     location["environment"],
@@ -151,6 +168,37 @@ def test_current_worlds_start_with_fitting_food_assets_without_moving_locations(
             capacity, reason = herd_capacity(species, location["environment"])
             assert reason is None
             assert 0 < herd["count"] <= capacity
+
+    ironworks = next(
+        settlement for settlement in generated[2].settlements
+        if settlement["id"] == "settlement_ironworks"
+    )
+    low_soil_ironworks = next(
+        location for location in generated[2].locations
+        if location["id"] == ironworks["location_id"]
+    )
+    assert low_soil_ironworks["environment"]["soil"] < 0.1
+    assert any(
+        herd["location_id"] == low_soil_ironworks["id"]
+        and herd["species"] == "goat"
+        for herd in generated[2].herds
+    )
+
+
+def test_starter_crop_candidates_are_ordinary_crops_and_data_has_no_free_grain():
+    from crops_content import load_crops_content
+
+    crops = load_crops_content()
+    candidate_ids = load_world_content().settlements.defaults.starting_assets.farm_crop_candidates
+
+    assert candidate_ids == ("barley", "beans", "rice")
+    assert crops.crop_by_id("staple_grain") is None
+    assert all(
+        crop.base_yield_per_size
+        * max(crop.season_yield_multipliers.values())
+        <= 1.5
+        for crop in crops.crops
+    )
 
 
 def test_legacy_room_loads_and_normalizes_settlements_without_converting_npcs():

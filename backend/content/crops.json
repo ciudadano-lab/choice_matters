@@ -7,10 +7,10 @@
     },
     "minimum_size": 1,
     "max_farms_per_location": {
-      "1": 2,
-      "2": 4,
-      "3": 6,
-      "4": 8
+      "1": 4,
+      "2": 12,
+      "3": 24,
+      "4": 48
     },
     "planting_cost_per_size": {
       "food": 2,
@@ -31,7 +31,7 @@
       "allowed_environment": {
         "soil": {
           "comfortable": {"minimum": 0.25, "maximum": 1.0},
-          "possible": {"minimum": 0.10, "maximum": 1.0},
+          "possible": {"minimum": 0.05, "maximum": 1.0},
           "edge_fit": 0.15
         },
         "water_access": {
@@ -55,44 +55,6 @@
         "summer": 0.9,
         "fall": 0.95,
         "winter": 0.37
-      },
-      "yield_factors": [
-        {"id": "size", "source": "size", "multiplier": 1.0},
-        {"id": "quality", "source": "quality", "multiplier": 1.0},
-        {"id": "season", "source": "season", "multiplier": 1.0},
-        {"id": "environment_fit", "source": "environment_fit", "multiplier": 1.0}
-      ]
-    },
-    {
-      "id": "staple_grain",
-      "name": "Staple Grain",
-      "allowed_environment": {
-        "soil": {
-          "comfortable": {"minimum": 0.25, "maximum": 1.0},
-          "possible": {"minimum": 0.0, "maximum": 1.0},
-          "edge_fit": 0.15
-        },
-        "water_access": {
-          "comfortable": {"minimum": 0.15, "maximum": 1.0},
-          "possible": {"minimum": 0.0, "maximum": 1.0},
-          "edge_fit": 0.15
-        },
-        "cold": {
-          "comfortable": {"minimum": 0.0, "maximum": 0.8},
-          "possible": {"minimum": 0.0, "maximum": 1.0},
-          "edge_fit": 0.15
-        },
-        "seasons": ["spring", "summer", "fall", "winter"]
-      },
-      "growth_days": 21,
-      "base_yield_per_size": 50.0,
-      "base_quality": 0.82,
-      "daily_failure_chance": 0.002,
-      "season_yield_multipliers": {
-        "spring": 1.0,
-        "summer": 0.9,
-        "fall": 0.95,
-        "winter": 1.0
       },
       "yield_factors": [
         {"id": "size", "source": "size", "multiplier": 1.0},

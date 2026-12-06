@@ -116,6 +116,8 @@ class SettlementStartingAssets(StrictContentModel):
     food_stores: StrictInt = Field(ge=0)
     farms_per_settlement: StrictInt = Field(ge=1, le=2)
     farm_size: StrictInt = Field(gt=0)
+    marginal_fit_threshold: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    marginal_farm_size: StrictInt = Field(gt=0)
     farm_quality: float = Field(gt=0.0, le=1.0, allow_inf_nan=False)
     farm_crop_candidates: tuple[str, ...] = Field(min_length=1)
     herd_species_candidates: tuple[str, ...] = Field(min_length=1)
@@ -137,6 +139,11 @@ class SettlementStartingAssets(StrictContentModel):
 class SettlementRaidRules(StrictContentModel):
     food_loss: StrictInt = Field(ge=0)
     asset_damage_chance: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+
+
+class SettlementNpcFarmingRules(StrictContentModel):
+    weekly_chance: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    max_new_farms_per_settlement_per_week: StrictInt = Field(ge=0)
 
 
 class SettlementWeeklyRules(StrictContentModel):
@@ -171,6 +178,7 @@ class SettlementDefaults(StrictContentModel):
     legacy_grace_days: StrictInt = Field(ge=0)
     foundation_grant: dict[str, StrictInt]
     starting_assets: SettlementStartingAssets
+    npc_farming: SettlementNpcFarmingRules
     raids: SettlementRaidRules
     daily: SettlementDailyRules
     weekly: SettlementWeeklyRules

@@ -1,6 +1,7 @@
 import copy
 
 from settlement_tick import SettlementTick
+from crops_content import load_crops_content
 from world_content import SettlementTierRule, load_world_content
 from world_state import WorldState, settlement_tier
 
@@ -227,3 +228,105 @@ def test_current_population_cap_and_legacy_weekly_growth_are_preserved():
         supplied=True,
     )
     assert over_cap_legacy_world.settlements[0]["population"] == 200
+
+
+def _npc_farm_world(*, food=10, building_materials=5, farm_count=5):
+    return WorldState.from_dict({
+        "currentDay": 1,
+        "foodEconomyVersion": 1,
+        "locations": [{
+            "id": "school",
+            "environment": {
+                "soil": 0.6,
+                "water_access": 0.8,
+                "cold": 0.3,
+            },
+        }],
+        "settlements": [{
+            "id": "settlement_school",
+            "location_id": "school",
+            "population": 110,
+            "status": "stable",
+            "stores": {
+                "food": food,
+                "water": 60,
+                "building_materials": building_materials,
+                "medical_supplies": 0,
+            },
+            "founded_day": 1,
+        }],
+        "farms": [
+            {
+                "id": f"existing_farm_{index}",
+                "location_id": "school",
+                "crop": "barley",
+                "size": 1,
+                "quality": 0.82,
+                "status": "growing",
+                "planted_day": 1,
+            }
+            for index in range(farm_count)
+        ],
+    })
+
+
+def test_current_npc_farms_are_deterministic_pay_cost_and_obey_tier_cap():
+    tier_cap = load_crops_content().farms.max_farms_for_tier(3)
+    first_world = _npc_farm_world(farm_count=tier_cap - 1)
+    repeated_world = _npc_farm_world(farm_count=tier_cap - 1)
+    world_content = load_world_content()
+    npc_farming = world_content.settlements.defaults.npc_farming.model_copy(
+        update={"weekly_chance": 1.0},
+    )
+    defaults = world_content.settlements.defaults.model_copy(
+        update={"npc_farming": npc_farming},
+    )
+    settlements = world_content.settlements.model_copy(update={"defaults": defaults})
+    tuned_content = world_content.model_copy(update={"settlements": settlements})
+    tick = SettlementTick(42, tuned_content, rules="current")
+    repeated_tick = SettlementTick(42, tuned_content, rules="current")
+
+    first_ids = tick._establish_npc_farms(
+        first_world,
+        first_world.settlements[0],
+        day=7,
+    )
+    repeated_ids = repeated_tick._establish_npc_farms(
+        repeated_world,
+        repeated_world.settlements[0],
+        day=7,
+    )
+
+    assert first_ids and first_ids == repeated_ids
+    assert first_world.farms[-1] == repeated_world.farms[-1]
+    assert first_world.farms[-1]["size"] == 1
+    assert first_world.farms[-1]["crop"] in {"barley", "beans", "rice"}
+    assert first_world.settlements[0]["stores"]["food"] == 8
+    assert first_world.settlements[0]["stores"]["building_materials"] == 4
+    assert len(first_world.farms) == tier_cap
+    assert tick._establish_npc_farms(
+        first_world,
+        first_world.settlements[0],
+        day=14,
+    ) == []
+
+
+def test_npc_farming_requires_funds_and_is_disabled_for_old_saves():
+    no_funds = _npc_farm_world(food=1, building_materials=0)
+    tick = SettlementTick(42, rules="current")
+
+    assert tick._establish_npc_farms(
+        no_funds,
+        no_funds.settlements[0],
+        day=7,
+    ) == []
+    assert len(no_funds.farms) == 5
+
+    old_save = _npc_farm_world()
+    old_save.foodEconomyVersion = 0
+    SettlementTick(42, rules="current").advance_days(
+        old_save,
+        7,
+        first_day=2,
+    )
+    assert len(old_save.farms) == 5

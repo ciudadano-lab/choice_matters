@@ -30,7 +30,12 @@ from probability_config import CHANCE_MAX, CHANCE_MIN, PLAN_MODIFIER_CAP, TIME_S
 from probability_engine import run_chain
 from plan_features import PlanFeatures
 from simulation_engine import StructuredAction
-from world_state import WorldState, assign_spawn_to_player, generate_initial_world_state
+from world_state import (
+    WorldState,
+    assign_spawn_to_player,
+    generate_initial_world_state,
+    settlement_tier,
+)
 from world_tick import WorldEventQueue, WorldTick
 from world_content import load_world_content
 from tactical_options import load_tactical_options
@@ -1205,6 +1210,8 @@ def run_world_sim(
     scenario: str = "baseline",
     _acceptance_metrics: bool = False,
     _check_determinism: bool = True,
+    npc_farming_enabled: bool = True,
+    starting_assets: bool = True,
 ) -> dict[str, Any]:
     if days <= 0 or seeds <= 0:
         raise ValueError("days and seeds must be positive")
@@ -1214,6 +1221,9 @@ def run_world_sim(
     runs: list[dict[str, Any]] = []
     for seed in range(1, seeds + 1):
         world = generate_initial_world_state([], seed, rules="current")
+        if not starting_assets:
+            world.farms = []
+            world.herds = []
         world.players = []
         faction_rules = load_world_content().faction_rules
         retention_caps = {
@@ -1282,8 +1292,99 @@ def run_world_sim(
                         "building_materials": 8,
                         "medical_supplies": 4,
                     }
-        tick = WorldTick(seed=seed, rules="current")
+        tick = WorldTick(
+            seed=seed,
+            rules="current",
+            npc_farming_enabled=npc_farming_enabled and starting_assets,
+        )
         daily: list[dict[str, Any]] = []
+        settlement_tracks: dict[str, dict[str, Any]] = {}
+        for settlement in sorted(
+            world.settlements,
+            key=lambda item: str(item.get("id", "")),
+        ):
+            settlement_id = str(settlement.get("id", ""))
+            settlement_tracks[settlement_id] = {
+                "id": settlement_id,
+                "name": str(settlement.get("name", settlement_id)),
+                "tier_crossing_days": {"2": None, "3": None, "4": None},
+                "abandonment": None,
+                "time_series": [],
+            }
+
+        def record_settlement_series(day: int) -> None:
+            for settlement in sorted(
+                world.settlements,
+                key=lambda item: str(item.get("id", "")),
+            ):
+                settlement_id = str(settlement.get("id", ""))
+                track = settlement_tracks[settlement_id]
+                population = max(0, int(settlement.get("population", 0)))
+                tier = settlement_tier(population)
+                stores = settlement.get("stores", {})
+                food_stores = (
+                    max(0, int(stores.get("food", 0)))
+                    if isinstance(stores, dict)
+                    else 0
+                )
+                location_id = settlement.get("location_id", settlement.get("location"))
+                time_point = {
+                    "day": day,
+                    "population": population,
+                    "status": str(settlement.get("status", "unknown")),
+                    "food_stores": food_stores,
+                    "tier": tier,
+                    "farms": sum(
+                        1
+                        for farm in world.farms
+                        if isinstance(farm, dict)
+                        and farm.get("location_id") == location_id
+                    ),
+                    "herds": sum(
+                        1
+                        for herd in world.herds
+                        if isinstance(herd, dict)
+                        and herd.get("location_id") == location_id
+                    ),
+                }
+                track["time_series"].append(time_point)
+                for tier_level in (2, 3, 4):
+                    crossing_key = str(tier_level)
+                    if tier >= tier_level and track["tier_crossing_days"][crossing_key] is None:
+                        track["tier_crossing_days"][crossing_key] = day
+
+                if (
+                    time_point["status"] == "abandoned"
+                    and track["abandonment"] is None
+                ):
+                    content = load_world_content().settlements.defaults
+                    water_stores = (
+                        max(0, int(stores.get("water", 0)))
+                        if isinstance(stores, dict)
+                        else 0
+                    )
+                    depleted_resources = [
+                        resource
+                        for resource, value in (
+                            ("food", food_stores),
+                            ("water", water_stores),
+                        )
+                        if value <= content.needs_thresholds.get(resource, 0)
+                    ]
+                    if depleted_resources:
+                        cause = "persistent_resource_shortage"
+                    elif population == 0:
+                        cause = "population_declined_to_zero"
+                    else:
+                        cause = "prolonged_settlement_collapse"
+                    track["abandonment"] = {
+                        "day": day,
+                        "cause": cause,
+                        "contributing_resources": depleted_resources,
+                        "population": population,
+                    }
+
+        record_settlement_series(world.currentDay)
         action_totals: dict[str, int] = {}
         decision_influence_counts = {
             category: {"decisions": 0, "changed_decisions": 0}
@@ -1319,6 +1420,7 @@ def run_world_sim(
                 world.settlements,
                 key=lambda settlement: str(settlement.get("id", "")),
             )
+            record_settlement_series(world.currentDay)
             status_distribution: dict[str, int] = {}
             for settlement in settlements:
                 status = str(settlement.get("status", "unknown"))
@@ -1359,6 +1461,16 @@ def run_world_sim(
                 "population": sum(
                     int(settlement.get("population", 0))
                     for settlement in settlements
+                    if settlement.get("status") != "abandoned"
+                ),
+                "population_including_abandoned": sum(
+                    int(settlement.get("population", 0))
+                    for settlement in settlements
+                ),
+                "abandoned_population_excluded": sum(
+                    int(settlement.get("population", 0))
+                    for settlement in settlements
+                    if settlement.get("status") == "abandoned"
                 ),
                 "stores": {
                     resource: sum(
@@ -1380,6 +1492,7 @@ def run_world_sim(
         runs.append({
             "seed": seed,
             "daily": daily,
+            "settlements": list(settlement_tracks.values()),
             "action_distribution": action_totals,
             "decision_influence": decision_influence_counts,
             "faction_count_final": len(world.factions),
@@ -1422,7 +1535,13 @@ def run_world_sim(
         if days >= day
     }
     report = {
-        "configuration": {"days": days, "seeds": seeds, "scenario": scenario},
+        "configuration": {
+            "days": days,
+            "seeds": seeds,
+            "scenario": scenario,
+            "npc_farming_enabled": npc_farming_enabled and starting_assets,
+            "starting_assets": starting_assets,
+        },
         "runs": runs,
         "summary": {
             "action_distribution": {
@@ -1468,6 +1587,14 @@ def run_world_sim(
             },
             "mean_final_population": _mean(
                 snapshot["population"] for snapshot in final_days
+            ),
+            "mean_final_population_including_abandoned": _mean(
+                snapshot["population_including_abandoned"]
+                for snapshot in final_days
+            ),
+            "mean_abandoned_population_excluded": _mean(
+                snapshot["abandoned_population_excluded"]
+                for snapshot in final_days
             ),
             "mean_final_stores": {
                 resource: _mean(
@@ -2630,6 +2757,20 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Run the PASS/WARN acceptance report across all world_sim scenarios.",
     )
+    world_sim.add_argument(
+        "--disable-npc-farming",
+        dest="npc_farming_enabled",
+        action="store_false",
+        default=True,
+        help="Disable current-rule deterministic NPC farm establishment.",
+    )
+    world_sim.add_argument(
+        "--no-starting-assets",
+        dest="starting_assets",
+        action="store_false",
+        default=True,
+        help="Remove starter farms and herds (also disables NPC farming).",
+    )
     return parser
 
 
@@ -2683,6 +2824,8 @@ def main(argv: list[str] | None = None) -> int:
                 days=args.days,
                 seeds=args.seeds,
                 scenario=args.scenario,
+                npc_farming_enabled=args.npc_farming_enabled,
+                starting_assets=args.starting_assets,
             )
             _write_world_sim_report(args.out, report)
             print("World simulation (final status distribution and population/stores):")

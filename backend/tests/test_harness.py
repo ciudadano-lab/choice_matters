@@ -253,6 +253,31 @@ def test_world_sim_reports_settlement_history_and_is_deterministic():
         for run in first["runs"]
         for snapshot in run["daily"]
     )
+    assert all(
+        len(settlement["time_series"]) == 15
+        and {"2", "3", "4"} == set(settlement["tier_crossing_days"])
+        for run in first["runs"]
+        for settlement in run["settlements"]
+    )
+    assert all(
+        {"population", "status", "food_stores", "tier"} <= set(point)
+        for run in first["runs"]
+        for settlement in run["settlements"]
+        for point in settlement["time_series"]
+    )
+    assert all(
+        point["population"] <= 250
+        for run in first["runs"]
+        for settlement in run["settlements"]
+        for point in settlement["time_series"]
+    )
+    assert all(
+        snapshot["population"]
+        + snapshot["abandoned_population_excluded"]
+        == snapshot["population_including_abandoned"]
+        for run in first["runs"]
+        for snapshot in run["daily"]
+    )
     assert set(first["summary"]["decision_influence"]) == {
         "hostile_disposition",
         "friendly_disposition",
@@ -261,6 +286,22 @@ def test_world_sim_reports_settlement_history_and_is_deterministic():
     assert all(
         values["decisions"] > 0
         for values in first["summary"]["decision_influence"].values()
+    )
+
+
+def test_world_sim_can_remove_all_starter_assets_for_starvation_comparison():
+    report = run_world_sim(
+        days=1,
+        seeds=1,
+        starting_assets=False,
+    )
+
+    assert report["configuration"]["starting_assets"] is False
+    assert report["configuration"]["npc_farming_enabled"] is False
+    assert all(
+        point["farms"] == 0 and point["herds"] == 0
+        for settlement in report["runs"][0]["settlements"]
+        for point in settlement["time_series"]
     )
 
 

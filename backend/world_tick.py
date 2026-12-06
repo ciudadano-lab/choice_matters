@@ -264,6 +264,7 @@ class WorldTick:
         *,
         tactical_option_policy: str | None = None,
         rules: Literal["legacy", "current"] = "legacy",
+        npc_farming_enabled: bool = True,
     ) -> None:
         if rules not in {"legacy", "current"}:
             raise ValueError(f"Unsupported world rules: {rules}")
@@ -274,7 +275,11 @@ class WorldTick:
         self.last_policy_day_outcomes: list[dict[str, Any]] = []
         self.last_period_state_hashes: list[str] = []
         self.last_resolved_encounters: list[dict[str, Any]] = []
-        self.settlement_tick = SettlementTick(seed, rules=rules)
+        self.settlement_tick = SettlementTick(
+            seed,
+            rules=rules,
+            npc_farming_enabled=npc_farming_enabled,
+        )
 
     @staticmethod
     def _time_to_minutes(value: Any) -> int:

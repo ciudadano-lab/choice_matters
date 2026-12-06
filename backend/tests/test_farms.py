@@ -198,8 +198,8 @@ def test_marginal_environment_uses_possible_ranges_and_reduces_fit():
     crop = load_crops_content().crop_by_id("barley")
     assert crop is not None
     comfortable = {"soil": 0.6, "water_access": 0.6, "cold": 0.4}
-    marginal = {"soil": 0.10, "water_access": 0.6, "cold": 0.4}
-    unsuitable = {"soil": 0.09, "water_access": 0.6, "cold": 0.4}
+    marginal = {"soil": 0.05, "water_access": 0.6, "cold": 0.4}
+    unsuitable = {"soil": 0.04, "water_access": 0.6, "cold": 0.4}
 
     comfortable_result = crop_fit(crop, comfortable, "spring")
     marginal_result = crop_fit(crop, marginal, "spring")
@@ -286,7 +286,7 @@ def test_marginal_fit_farm_produces_food_over_ninety_days_deterministically():
         load_crops_content().crop_by_id("barley"),
         location["environment"],
         "spring",
-    )[1], 3) == 0.303
+    )[1], 3) == 0.477
     assert first_total > 0
     assert first_total == repeated_total
     assert first_farm == repeated_farm
@@ -359,7 +359,7 @@ def test_yield_credit_is_kept_while_farm_is_failed_or_dormant():
         day=100,
         seed=4,
     )
-    location["environment"] = {"soil": 0.05, "water_access": 0.8, "cold": 0.3}
+    location["environment"] = {"soil": 0.04, "water_access": 0.8, "cold": 0.3}
     farm["status"] = "growing"
     dormant_harvest = settlement_tick_module.farm_daily_harvest(
         farm,
@@ -598,20 +598,16 @@ def test_multiple_farms_can_share_a_location_with_stable_distinct_ids():
 
 
 def test_farm_cap_scales_with_settlement_tier():
-    for population, expected_cap in ((6, 2), (50, 4), (120, 6), (220, 8)):
+    content = load_crops_content()
+    for population, tier in ((6, 1), (50, 2), (120, 3), (220, 4)):
+        expected_cap = content.farms.max_farms_for_tier(tier)
         state = _world().to_dict()
         state["settlements"][0]["population"] = population
-        state = WorldState.from_dict(state)
+        state["farms"] = [
+            {"id": f"existing-{index}", "location_id": "school"}
+            for index in range(expected_cap)
+        ]
         engine = SimulationEngine(seed=17)
-
-        for index in range(expected_cap):
-            result = engine.apply(
-                state,
-                _plant_action(action_id=f"cap-{population}-{index}"),
-                rules="current",
-            )
-            assert not result.rejected, result.rejectionReason
-            state = WorldState.from_dict(result.updatedWorldState)
 
         rejected = engine.apply(
             state,

@@ -8,7 +8,14 @@ from typing import Any, Literal
 from economy import get_yield_for_location
 from animals_content import load_animals_content
 from animals_system import herd_daily_food, recover_district_wildlife
-from farm_system import farm_daily_harvest
+from calendar_data import calendar_for_day
+from crops_content import load_crops_content
+from farm_system import (
+    best_fitting_crop,
+    farm_daily_harvest,
+    resolve_farm_size,
+    stable_farm_id,
+)
 from world_content import WorldContent, load_world_content
 from world_state import WorldState, normalize_settlement_record, settlement_tier
 
@@ -38,6 +45,7 @@ class SettlementTick:
         content: WorldContent | None = None,
         *,
         rules: Literal["legacy", "current"] = "legacy",
+        npc_farming_enabled: bool = True,
     ) -> None:
         if rules not in {"legacy", "current"}:
             raise ValueError(f"Unsupported settlement rules: {rules}")
@@ -45,6 +53,7 @@ class SettlementTick:
         self.content = content or load_world_content()
         self.rules = self.content.settlements.defaults
         self.rules_mode = rules
+        self.npc_farming_enabled = npc_farming_enabled
 
     def advance_days(
         self,
@@ -537,6 +546,17 @@ class SettlementTick:
                 before_population + population_delta,
             ),
         )
+        established_farms = []
+        if (
+            self.rules_mode == "current"
+            and self.npc_farming_enabled
+            and world.foodEconomyVersion >= 1
+        ):
+            established_farms = self._establish_npc_farms(
+                world,
+                settlement,
+                day=day,
+            )
 
         defense_delta = (
             self.rules.weekly.defense_supplied_delta
@@ -563,8 +583,106 @@ class SettlementTick:
             },
             "leader": leader_change,
         }
+        if established_farms:
+            changes["farmsEstablished"] = established_farms
         settlement["populationLastChangedDay"] = day
         return changes
+
+    def _establish_npc_farms(
+        self,
+        world: WorldState,
+        settlement: dict[str, Any],
+        *,
+        day: int,
+    ) -> list[str]:
+        rules = self.rules.npc_farming
+        maximum = rules.max_new_farms_per_settlement_per_week
+        if maximum <= 0 or settlement.get("status") == "abandoned":
+            return []
+
+        location_id = str(
+            settlement.get("location_id", settlement.get("location", ""))
+        )
+        location = next(
+            (
+                item for item in world.locations
+                if isinstance(item, dict) and str(item.get("id", "")) == location_id
+            ),
+            None,
+        )
+        if location is None:
+            return []
+
+        crops = load_crops_content()
+        farm_size = resolve_farm_size(None, crops)
+        tier = settlement_tier(
+            max(0, self._int_value(settlement.get("population"), 0)),
+            self.content.settlements,
+        )
+        farm_cap = crops.farms.max_farms_for_tier(tier)
+        farms_at_location = sum(
+            1
+            for farm in world.farms
+            if isinstance(farm, dict)
+            and farm.get("location_id") == location_id
+        )
+        if farms_at_location >= farm_cap:
+            return []
+
+        season = str(calendar_for_day(day)["currentSeason"])
+        best_crop = best_fitting_crop(
+            self.rules.starting_assets.farm_crop_candidates,
+            location.get("environment"),
+            season,
+            crops,
+        )
+        if best_crop is None:
+            return []
+        crop, _fit_score = best_crop
+        planting_cost = crops.farms.planting_cost(farm_size)
+        stores = settlement.get("stores")
+        if not isinstance(stores, dict) or any(
+            self._int_value(stores.get(resource), 0) < amount
+            for resource, amount in planting_cost.items()
+        ):
+            return []
+
+        established: list[str] = []
+        period = day // self.rules.weekly.interval_days
+        for index in range(min(maximum, farm_cap - farms_at_location)):
+            if any(
+                self._int_value(stores.get(resource), 0) < amount
+                for resource, amount in planting_cost.items()
+            ):
+                break
+            roll = self._hash_fraction(
+                f"settlement:{settlement.get('id', location_id)}:"
+                f"npc-farm:{period}:{index}"
+            )
+            if roll >= rules.weekly_chance:
+                continue
+
+            farm_id = stable_farm_id(
+                self.seed,
+                f"npc:{day}:{index}",
+                location_id,
+                crop.id,
+            )
+            for resource, amount in planting_cost.items():
+                stores[resource] = self._int_value(stores.get(resource), 0) - amount
+            world.farms.append({
+                "id": farm_id,
+                "location_id": location_id,
+                "crop": crop.id,
+                "size": farm_size,
+                "quality": crop.base_quality,
+                "status": "growing",
+                "planted_day": day,
+                "yield_credit": 0.0,
+            })
+            established.append(farm_id)
+            farms_at_location += 1
+        return established
 
     def _migration_arrivals(
         self,

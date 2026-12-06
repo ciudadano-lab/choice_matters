@@ -97,6 +97,24 @@ def crop_fit(
     return True, fit_score, None
 
 
+def best_fitting_crop(
+    candidates: tuple[str, ...],
+    environment: Any,
+    season: str,
+    content: CropsContent | None = None,
+) -> tuple[CropDefinition, float] | None:
+    crops = content or load_crops_content()
+    best: tuple[CropDefinition, float] | None = None
+    for crop_id in candidates:
+        crop = crops.crop_by_id(crop_id)
+        if crop is None:
+            raise ValueError(f"Unknown crop candidate {crop_id!r}.")
+        fits, fit_score, _reason = crop_fit(crop, environment, season, crops)
+        if fits and (best is None or fit_score > best[1]):
+            best = (crop, fit_score)
+    return best
+
+
 def farm_quality(
     crop: CropDefinition,
     plan_features: PlanFeatures | None,

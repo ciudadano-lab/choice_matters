@@ -170,7 +170,7 @@
       "input": "calendar.season",
       "op": "eq",
       "value": "winter",
-      "delta": 0.01
+      "delta": 0.04
     },
     "explanation": "Winter increases the chance of frost damage.",
     "status": "live",

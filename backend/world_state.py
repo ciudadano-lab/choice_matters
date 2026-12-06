@@ -1581,7 +1581,7 @@ def _seed_starting_settlement_assets(
     from animals_content import load_animals_content
     from animals_system import herd_capacity, stable_herd_id
     from crops_content import load_crops_content
-    from farm_system import crop_fit, stable_farm_id
+    from farm_system import best_fitting_crop, stable_farm_id
 
     crops = load_crops_content()
     animals = load_animals_content()
@@ -1608,26 +1608,22 @@ def _seed_starting_settlement_assets(
                 f"Starting settlement {settlement_id!r} has no generated location."
             )
 
-        crop = None
-        for crop_id in starting_assets.farm_crop_candidates:
-            candidate = crops.crop_by_id(crop_id)
-            if candidate is None:
-                raise ValueError(
-                    f"Starting settlement content references unknown crop {crop_id!r}."
-                )
-            fits, _, _ = crop_fit(
-                candidate,
-                location.get("environment"),
-                season,
-                crops,
-            )
-            if fits:
-                crop = candidate
-                break
-        if crop is None:
+        best_crop = best_fitting_crop(
+            starting_assets.farm_crop_candidates,
+            location.get("environment"),
+            season,
+            crops,
+        )
+        if best_crop is None:
             raise ValueError(
                 f"No configured starting crop fits settlement {settlement_id!r}."
             )
+        crop, fit_score = best_crop
+        farm_size = (
+            starting_assets.marginal_farm_size
+            if fit_score < starting_assets.marginal_fit_threshold
+            else starting_assets.farm_size
+        )
 
         for index in range(starting_assets.farms_per_settlement):
             farm_id = stable_farm_id(
@@ -1640,7 +1636,7 @@ def _seed_starting_settlement_assets(
                 "id": farm_id,
                 "location_id": location_id,
                 "crop": crop.id,
-                "size": starting_assets.farm_size,
+                "size": farm_size,
                 "quality": starting_assets.farm_quality,
                 "status": "growing",
                 "planted_day": world.currentDay,
