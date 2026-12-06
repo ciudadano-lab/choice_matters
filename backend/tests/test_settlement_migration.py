@@ -11,9 +11,11 @@ def _migration_world(
     status: str = "stable",
     food: int = 60,
     water: int = 60,
+    food_economy_version: int = 0,
 ) -> WorldState:
     return WorldState.from_dict({
         "currentDay": 1,
+        "foodEconomyVersion": food_economy_version,
         "locations": [{"id": "school", "type": "school"}],
         "settlements": [{
             "id": "settlement_test",
@@ -76,6 +78,124 @@ def test_current_migration_stops_when_starving_or_food_and_water_are_low():
 
     assert tick._migration_arrivals(starving, day=7, capacity=250) == 0
     assert tick._migration_arrivals(undersupplied, day=7, capacity=250) == 0
+
+
+def test_new_food_security_migration_scales_by_days_of_food_but_old_saves_keep_old_formula():
+    content = load_world_content()
+    migration = content.settlements.defaults.weekly.migration.model_copy(
+        update={"growth_rate": 0.2},
+    )
+    weekly = content.settlements.defaults.weekly.model_copy(
+        update={"migration": migration},
+    )
+    defaults = content.settlements.defaults.model_copy(update={"weekly": weekly})
+    settlements = content.settlements.model_copy(update={"defaults": defaults})
+    content = content.model_copy(update={"settlements": settlements})
+    tick = SettlementTick(42, content, rules="current")
+
+    barely_fed = _migration_world(
+        population=80,
+        food=8,
+        food_economy_version=1,
+    ).settlements[0]
+    secure = _migration_world(
+        population=80,
+        food=112,
+        food_economy_version=1,
+    ).settlements[0]
+    old_save = _migration_world(population=80, food=6).settlements[0]
+
+    low_arrivals = tick._migration_arrivals(
+        barely_fed,
+        day=7,
+        capacity=250,
+        food_economy_version=1,
+    )
+    secure_arrivals = tick._migration_arrivals(
+        secure,
+        day=7,
+        capacity=250,
+        food_economy_version=1,
+    )
+    old_arrivals = tick._migration_arrivals(
+        old_save,
+        day=7,
+        capacity=250,
+    )
+
+    assert secure_arrivals > low_arrivals
+    assert old_arrivals == secure_arrivals
+    assert tick._migration_arrivals(
+        _migration_world(
+            population=80,
+            food=0,
+            food_economy_version=1,
+        ).settlements[0],
+        day=7,
+        capacity=250,
+        food_economy_version=1,
+    ) == 0
+
+
+def test_new_current_worlds_have_no_free_food_but_legacy_and_old_saves_keep_it():
+    new_world = _migration_world(
+        population=20,
+        food=60,
+        food_economy_version=1,
+    )
+    new_tick = SettlementTick(3, rules="current")
+    new_stats = new_tick._tick_settlement(
+        new_world,
+        new_world.settlements[0],
+        day=2,
+    )
+    assert new_stats["production"]["food"] == 0
+    assert new_stats["production"]["water"] == 2
+
+    legacy_world = _migration_world(
+        population=20,
+        food=60,
+        food_economy_version=1,
+    )
+    legacy_stats = SettlementTick(3, rules="legacy")._tick_settlement(
+        legacy_world,
+        legacy_world.settlements[0],
+        day=2,
+    )
+    assert legacy_stats["production"]["food"] == 2
+
+    old_save_payload = _migration_world(
+        population=20,
+        food=60,
+        food_economy_version=1,
+    ).to_dict()
+    old_save_payload.pop("foodEconomyVersion")
+    old_save = WorldState.from_dict(old_save_payload)
+    assert old_save.foodEconomyVersion == 0
+    old_stats = SettlementTick(3, rules="current")._tick_settlement(
+        old_save,
+        old_save.settlements[0],
+        day=2,
+    )
+    assert old_stats["production"]["food"] == 2
+
+
+def test_current_settlement_without_food_assets_starves_and_shrinks():
+    world = _migration_world(
+        population=20,
+        food=80,
+        food_economy_version=1,
+    )
+    SettlementTick(3, rules="current").advance_days(
+        world,
+        180,
+        first_day=2,
+    )
+
+    settlement = world.settlements[0]
+    assert settlement["stores"]["food"] == 0
+    assert settlement["population"] < 20
+    assert settlement["status"] in {"starving", "collapsing", "abandoned"}
 
 
 def test_current_population_cap_and_legacy_weekly_growth_are_preserved():

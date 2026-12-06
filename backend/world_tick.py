@@ -2419,7 +2419,61 @@ class WorldTick:
             faction["militaryStrength"] = min(10, military + 1)
             summary = f"{faction.get('name', 'Faction')} established checkpoints around {location_name}."
         elif action == "raid_settlements":
-            resources["food"] = food + 2
+            raid_target = next(
+                (
+                    settlement
+                    for settlement in sorted(
+                        world.settlements,
+                        key=lambda item: str(item.get("id", "")),
+                    )
+                    if target is not None
+                    and settlement.get("faction_id") == target.get("id")
+                ),
+                None,
+            )
+            if (
+                self.rules == "current"
+                and world.foodEconomyVersion >= 1
+                and raid_target is not None
+            ):
+                raid_rules = load_world_content().settlements.defaults.raids
+                stores = raid_target.setdefault("stores", {})
+                if not isinstance(stores, dict):
+                    raise ValueError(
+                        f"Settlement {raid_target.get('id')!r} has invalid stores."
+                    )
+                target_food = max(0, int(stores.get("food", 0)))
+                stolen_food = min(raid_rules.food_loss, target_food)
+                stores["food"] = target_food - stolen_food
+                resources["food"] = food + stolen_food
+
+                location_id = str(raid_target.get("location_id", ""))
+                assets = sorted(
+                    [
+                        (str(farm.get("id", "")), "farm", farm)
+                        for farm in world.farms
+                        if farm.get("location_id") == location_id
+                    ]
+                    + [
+                        (str(herd.get("id", "")), "herd", herd)
+                        for herd in world.herds
+                        if herd.get("location_id") == location_id
+                    ],
+                    key=lambda item: (item[0], item[1]),
+                )
+                if assets and seed / 2**32 < raid_rules.asset_damage_chance:
+                    _, asset_type, asset = assets[seed % len(assets)]
+                    if asset_type == "farm":
+                        asset["status"] = "failed"
+                        asset["failed_day"] = world.currentDay
+                    else:
+                        asset["count"] = max(0, int(asset.get("count", 0)) - 1)
+                        if asset["count"] == 0:
+                            world.herds = [
+                                herd for herd in world.herds if herd is not asset
+                            ]
+            else:
+                resources["food"] = food + 2
             resources["water"] = max(0, water - 1)
             faction["militaryStrength"] = min(10, military + 1)
             summary = f"{faction.get('name', 'Faction')} raided settlements for food and tools."

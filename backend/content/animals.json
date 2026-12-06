@@ -65,7 +65,7 @@
       "id": "goat",
       "name": "Goat",
       "environment_requirements": {
-        "minimum_soil": 0.2,
+        "minimum_soil": 0.05,
         "minimum_water_access": 0.2,
         "maximum_cold": 0.8
       },

@@ -449,6 +449,7 @@ def build_client_state(state: dict, recipient_slot: int | None) -> dict:
         }
 
     world = client_state.get("world_state", {})
+    world.pop("foodEconomyVersion", None)
     farms = world.get("farms")
     if isinstance(farms, list):
         for farm in farms:

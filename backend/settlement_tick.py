@@ -219,12 +219,19 @@ class SettlementTick:
                 population_units
                 * self.rules.daily.consumption_per_unit.get(resource, 0)
             )
-            produced = (
-                max(0, location_yield.get(resource, 0))
-                * population_units
-                * self.rules.daily.production_multiplier
-                // self.rules.daily.production_divisor
-            )
+            if (
+                resource == "food"
+                and self.rules_mode == "current"
+                and world.foodEconomyVersion >= 1
+            ):
+                produced = 0
+            else:
+                produced = (
+                    max(0, location_yield.get(resource, 0))
+                    * population_units
+                    * self.rules.daily.production_multiplier
+                    // self.rules.daily.production_divisor
+                )
             if resource == "food":
                 produced += farm_food + herd_food
             consumption[resource] = used
@@ -516,6 +523,7 @@ class SettlementTick:
                 settlement,
                 day=day,
                 capacity=population_cap,
+                food_economy_version=world.foodEconomyVersion,
             )
         elif supplied and settlement.get("status") in {"stable", "growing"}:
             population_delta = min(
@@ -564,6 +572,7 @@ class SettlementTick:
         *,
         day: int,
         capacity: int,
+        food_economy_version: int = 0,
     ) -> int:
         population = max(0, self._int_value(settlement.get("population"), 0))
         if population >= capacity:
@@ -577,28 +586,56 @@ class SettlementTick:
         stores = settlement.get("stores", {})
         if not isinstance(stores, dict):
             return 0
-        for resource in ("food", "water"):
-            if self._int_value(stores.get(resource), 0) <= self.rules.needs_thresholds.get(
-                resource,
-                0,
-            ):
-                return 0
-
-        food_ratio = min(
-            1.0,
-            max(0, self._int_value(stores.get("food"), 0))
-            / migration.food_attraction_stores,
-        )
+        if self._int_value(stores.get("water"), 0) <= self.rules.needs_thresholds.get(
+            "water",
+            0,
+        ):
+            return 0
         water_ratio = min(
             1.0,
             max(0, self._int_value(stores.get("water"), 0))
             / migration.water_attraction_stores,
         )
-        attractiveness = (
-            migration.base_attractiveness
-            + migration.food_attractiveness * food_ratio
-            + migration.water_attractiveness * water_ratio
-        ) * migration.status_multipliers.get(str(status), 0.0)
+        if food_economy_version >= 1:
+            food_need = (
+                math.ceil(population / self.rules.daily.population_unit)
+                * self.rules.daily.consumption_per_unit.get("food", 0)
+            )
+            if food_need > 0:
+                food_days = max(0, self._int_value(stores.get("food"), 0)) / food_need
+                food_security = (
+                    (food_days - migration.food_security_zero_at_days)
+                    / (
+                        migration.food_security_full_at_days
+                        - migration.food_security_zero_at_days
+                    )
+                )
+                food_security = max(0.0, min(1.0, food_security))
+            else:
+                food_security = 1.0
+            if food_security <= 0.0:
+                return 0
+            attractiveness = (
+                migration.base_attractiveness
+                + migration.food_attractiveness
+                + migration.water_attractiveness * water_ratio
+            ) * food_security * migration.status_multipliers.get(str(status), 0.0)
+        else:
+            if self._int_value(stores.get("food"), 0) <= self.rules.needs_thresholds.get(
+                "food",
+                0,
+            ):
+                return 0
+            food_ratio = min(
+                1.0,
+                max(0, self._int_value(stores.get("food"), 0))
+                / migration.food_attraction_stores,
+            )
+            attractiveness = (
+                migration.base_attractiveness
+                + migration.food_attractiveness * food_ratio
+                + migration.water_attractiveness * water_ratio
+            ) * migration.status_multipliers.get(str(status), 0.0)
         expected_arrivals = (
             migration.growth_rate
             * population

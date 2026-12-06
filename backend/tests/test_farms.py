@@ -538,7 +538,7 @@ def test_factor_library_applies_frost_failure_in_winter():
         "farms": [farm],
     }
     world = WorldState.from_dict(state)
-    SettlementTick(11, rules="current").advance_days(
+    SettlementTick(38, rules="current").advance_days(
         world,
         1,
         first_day=271,

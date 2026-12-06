@@ -408,7 +408,7 @@ def _run_game(payload: dict[str, Any]) -> dict[str, Any]:
     if days <= 0 or replan <= 0:
         raise ValueError("days and replan must be positive")
 
-    world = generate_initial_world_state([], seed).to_dict()
+    world = generate_initial_world_state([], seed, rules="current").to_dict()
     world["players"] = world["players"][:player_count]
     if player_count == 4:
         world_object = WorldState.from_dict(world)
@@ -1213,7 +1213,7 @@ def run_world_sim(
 
     runs: list[dict[str, Any]] = []
     for seed in range(1, seeds + 1):
-        world = generate_initial_world_state([], seed)
+        world = generate_initial_world_state([], seed, rules="current")
         world.players = []
         faction_rules = load_world_content().faction_rules
         retention_caps = {

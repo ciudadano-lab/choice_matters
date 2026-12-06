@@ -84,6 +84,8 @@ class SettlementMigrationRules(StrictContentModel):
     group_size_max: StrictInt = Field(gt=0)
     food_attraction_stores: StrictInt = Field(gt=0)
     water_attraction_stores: StrictInt = Field(gt=0)
+    food_security_zero_at_days: StrictInt = Field(ge=0)
+    food_security_full_at_days: StrictInt = Field(gt=0)
     base_attractiveness: float = Field(ge=0, allow_inf_nan=False)
     food_attractiveness: float = Field(ge=0, allow_inf_nan=False)
     water_attractiveness: float = Field(ge=0, allow_inf_nan=False)
@@ -93,6 +95,10 @@ class SettlementMigrationRules(StrictContentModel):
     def validate_migration_rules(self) -> SettlementMigrationRules:
         if self.group_size_max < self.group_size_min:
             raise ValueError("Migration group size maximum must be at least its minimum.")
+        if self.food_security_full_at_days <= self.food_security_zero_at_days:
+            raise ValueError(
+                "Full food security must require more days of food than zero security."
+            )
         expected_statuses = set(SettlementStatus.__args__)
         if set(self.status_multipliers) != expected_statuses:
             raise ValueError("Migration status multipliers must cover every settlement status.")
@@ -104,6 +110,33 @@ class SettlementMigrationRules(StrictContentModel):
                 "Migration status multipliers must be finite and non-negative."
             )
         return self
+
+
+class SettlementStartingAssets(StrictContentModel):
+    food_stores: StrictInt = Field(ge=0)
+    farms_per_settlement: StrictInt = Field(ge=1, le=2)
+    farm_size: StrictInt = Field(gt=0)
+    farm_quality: float = Field(gt=0.0, le=1.0, allow_inf_nan=False)
+    farm_crop_candidates: tuple[str, ...] = Field(min_length=1)
+    herd_species_candidates: tuple[str, ...] = Field(min_length=1)
+    herd_count: StrictInt = Field(gt=0)
+
+    @model_validator(mode="after")
+    def validate_candidates(self) -> SettlementStartingAssets:
+        for candidates in (
+            self.farm_crop_candidates,
+            self.herd_species_candidates,
+        ):
+            if any(not candidate.strip() for candidate in candidates):
+                raise ValueError("Starting asset candidates must be non-empty.")
+            if len(set(candidates)) != len(candidates):
+                raise ValueError("Starting asset candidates must be unique.")
+        return self
+
+
+class SettlementRaidRules(StrictContentModel):
+    food_loss: StrictInt = Field(ge=0)
+    asset_damage_chance: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
 
 
 class SettlementWeeklyRules(StrictContentModel):
@@ -137,10 +170,21 @@ class SettlementDefaults(StrictContentModel):
     needs_thresholds: dict[str, StrictInt]
     legacy_grace_days: StrictInt = Field(ge=0)
     foundation_grant: dict[str, StrictInt]
+    starting_assets: SettlementStartingAssets
+    raids: SettlementRaidRules
     daily: SettlementDailyRules
     weekly: SettlementWeeklyRules
     hysteresis: SettlementHysteresis
     max_events_per_day: StrictInt = Field(gt=0)
+
+    @model_validator(mode="after")
+    def validate_starting_food_stores(self) -> SettlementDefaults:
+        food_cap = self.daily.store_caps.get("food")
+        if food_cap is None or self.starting_assets.food_stores > food_cap:
+            raise ValueError(
+                "Starting food stores must not exceed the settlement food cap."
+            )
+        return self
 
 
 class SettlementSeed(StrictContentModel):

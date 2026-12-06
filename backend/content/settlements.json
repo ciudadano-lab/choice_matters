@@ -26,6 +26,19 @@
       "water": 6,
       "building_materials": 1
     },
+    "starting_assets": {
+      "food_stores": 80,
+      "farms_per_settlement": 2,
+      "farm_size": 1,
+      "farm_quality": 1.0,
+      "farm_crop_candidates": ["staple_grain"],
+      "herd_species_candidates": ["goat"],
+      "herd_count": 2
+    },
+    "raids": {
+      "food_loss": 2,
+      "asset_damage_chance": 0.02
+    },
     "daily": {
       "population_unit": 10,
       "consumption_per_unit": {
@@ -61,11 +74,13 @@
       "defense_depleted_delta": -1,
       "max_stat_change": 2,
       "migration": {
-        "growth_rate": 0.042,
+        "growth_rate": 0.04,
         "group_size_min": 1,
         "group_size_max": 6,
         "food_attraction_stores": 6,
         "water_attraction_stores": 6,
+        "food_security_zero_at_days": 0,
+        "food_security_full_at_days": 10,
         "base_attractiveness": 0.4,
         "food_attractiveness": 0.95,
         "water_attractiveness": 0.95,

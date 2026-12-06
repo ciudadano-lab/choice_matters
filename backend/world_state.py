@@ -5,7 +5,7 @@ import hashlib
 import math
 import random
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from animals_system import normalize_district_wildlife
 from calendar_data import calendar_for_day
@@ -14,7 +14,12 @@ from environment_profiles import apply_environment_profiles
 from river_network import generate_river_features
 from road_network import _node_cells, attach_location, generate_road_network
 from economy import get_starting_resources
-from world_content import SettlementsContent, WorldContent, load_world_content
+from world_content import (
+    SettlementStartingAssets,
+    SettlementsContent,
+    WorldContent,
+    load_world_content,
+)
 
 
 DEFAULT_LOCATION = {
@@ -1569,7 +1574,132 @@ def materialize_emergent_location(world_state: "WorldState" | dict[str, Any], te
     return location
 
 
-def generate_initial_world_state(players: list[dict[str, Any]], seed: int) -> WorldState:
+def _seed_starting_settlement_assets(
+    world: WorldState,
+    starting_assets: SettlementStartingAssets,
+) -> None:
+    from animals_content import load_animals_content
+    from animals_system import herd_capacity, stable_herd_id
+    from crops_content import load_crops_content
+    from farm_system import crop_fit, stable_farm_id
+
+    crops = load_crops_content()
+    animals = load_animals_content()
+    locations = {
+        str(location.get("id")): location
+        for location in world.locations
+        if isinstance(location, dict) and location.get("id") is not None
+    }
+    food_cap = load_world_content().settlements.defaults.daily.store_caps["food"]
+    starting_food = min(starting_assets.food_stores, food_cap)
+    season = str(calendar_for_day(world.currentDay)["currentSeason"])
+
+    for settlement in sorted(
+        world.settlements,
+        key=lambda item: str(item.get("id", "")),
+    ):
+        settlement_id = str(settlement.get("id", ""))
+        location_id = str(
+            settlement.get("location_id", settlement.get("location", ""))
+        )
+        location = locations.get(location_id)
+        if not settlement_id or location is None:
+            raise ValueError(
+                f"Starting settlement {settlement_id!r} has no generated location."
+            )
+
+        crop = None
+        for crop_id in starting_assets.farm_crop_candidates:
+            candidate = crops.crop_by_id(crop_id)
+            if candidate is None:
+                raise ValueError(
+                    f"Starting settlement content references unknown crop {crop_id!r}."
+                )
+            fits, _, _ = crop_fit(
+                candidate,
+                location.get("environment"),
+                season,
+                crops,
+            )
+            if fits:
+                crop = candidate
+                break
+        if crop is None:
+            raise ValueError(
+                f"No configured starting crop fits settlement {settlement_id!r}."
+            )
+
+        for index in range(starting_assets.farms_per_settlement):
+            farm_id = stable_farm_id(
+                world.seed,
+                f"starting:{settlement_id}:{index}",
+                location_id,
+                crop.id,
+            )
+            world.farms.append({
+                "id": farm_id,
+                "location_id": location_id,
+                "crop": crop.id,
+                "size": starting_assets.farm_size,
+                "quality": starting_assets.farm_quality,
+                "status": "growing",
+                "planted_day": world.currentDay,
+                "yield_credit": 0.0,
+            })
+
+        species = None
+        herd_capacity_value = 0
+        for species_id in starting_assets.herd_species_candidates:
+            candidate = animals.species_by_id(species_id)
+            if candidate is None:
+                raise ValueError(
+                    "Starting settlement content references unknown species "
+                    f"{species_id!r}."
+                )
+            candidate_capacity, _ = herd_capacity(
+                candidate,
+                location.get("environment"),
+            )
+            if candidate_capacity > 0:
+                species = candidate
+                herd_capacity_value = candidate_capacity
+                break
+        if species is None:
+            raise ValueError(
+                f"No configured starting herd fits settlement {settlement_id!r}."
+            )
+
+        herd_id = stable_herd_id(
+            world.seed,
+            f"starting:{settlement_id}",
+            location_id,
+            species.id,
+        )
+        world.herds.append({
+            "id": herd_id,
+            "species": species.id,
+            "count": min(starting_assets.herd_count, herd_capacity_value),
+            "location_id": location_id,
+            "health": 1.0,
+            "food_credit": 0.0,
+        })
+
+        stores = settlement.get("stores")
+        if not isinstance(stores, dict):
+            raise ValueError(
+                f"Starting settlement {settlement_id!r} has invalid stores."
+            )
+        stores["food"] = max(int(stores.get("food", 0)), starting_food)
+
+
+def generate_initial_world_state(
+    players: list[dict[str, Any]],
+    seed: int,
+    *,
+    rules: Literal["legacy", "current"] = "legacy",
+) -> WorldState:
+    if rules not in {"legacy", "current"}:
+        raise ValueError(f"Unsupported world-generation rules: {rules}")
     players = copy.deepcopy(players)
     geography = _generate_geography(seed)
     locations = _generate_locations(seed)
@@ -1590,6 +1720,7 @@ def generate_initial_world_state(players: list[dict[str, Any]], seed: int) -> Wo
         players=players,
         factions=factions,
         seed=seed,
+        foodEconomyVersion=1 if rules == "current" else 0,
         settlements=settlements,
         npcs=npcs,
         resources={},
@@ -1644,6 +1775,11 @@ def generate_initial_world_state(players: list[dict[str, Any]], seed: int) -> Wo
         int(world.cityLayout["roadNetwork"].get("subdiv", 4)),
         GRID_SIZE,
     )
+    if rules == "current":
+        _seed_starting_settlement_assets(
+            world,
+            content.settlements.defaults.starting_assets,
+        )
     world.refresh_layers()
     world.emergentTemplates = _generate_emergent_templates(seed)
     world.poiTemplates = poi_templates
@@ -1781,6 +1917,7 @@ class WorldState:
     relationships: list[dict[str, Any]] = field(default_factory=list)
     agreements: list[dict[str, Any]] = field(default_factory=list)
     seed: int = 7
+    foodEconomyVersion: int = 0
     emergentTemplates: list[dict[str, Any]] = field(default_factory=list)
     poiTemplates: list[dict[str, Any]] = field(default_factory=list)
     cityLayout: dict[str, Any] = field(default_factory=dict)
@@ -1802,7 +1939,13 @@ class WorldState:
         return str(calendar_for_day(self.currentDay)["currentSeason"])
 
     @classmethod
-    def from_room_state(cls, room_state: dict[str, Any] | None, seed: int | None = None) -> "WorldState":
+    def from_room_state(
+        cls,
+        room_state: dict[str, Any] | None,
+        seed: int | None = None,
+        *,
+        rules: Literal["legacy", "current"] = "legacy",
+    ) -> "WorldState":
         raw = room_state or {}
         existing = raw.get("world_state") if isinstance(raw.get("world_state"), dict) else None
         if existing:
@@ -1839,7 +1982,7 @@ class WorldState:
                     )
 
         generator_seed = seed if seed is not None else 7
-        return generate_initial_world_state(players, generator_seed)
+        return generate_initial_world_state(players, generator_seed, rules=rules)
 
     def refresh_layers(self) -> None:
         sync_settlement_locations(self)
@@ -1862,6 +2005,9 @@ class WorldState:
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "WorldState":
         raw = copy.deepcopy(raw)
+        food_economy_version = _coerce_int(raw.get("foodEconomyVersion"), 0)
+        if food_economy_version < 0:
+            raise ValueError("World foodEconomyVersion must be non-negative.")
         state = cls(
             currentTime=_coerce_str(raw.get("currentTime"), "00:00"),
             currentDay=_coerce_int(raw.get("currentDay"), 1),
@@ -1901,6 +2047,7 @@ class WorldState:
             relationships=_coerce_list(raw.get("relationships"), []),
             agreements=_coerce_list(raw.get("agreements"), []),
             seed=_coerce_int(raw.get("seed"), 7),
+            foodEconomyVersion=food_economy_version,
             emergentTemplates=_coerce_list(raw.get("emergentTemplates"), []),
             poiTemplates=_coerce_list(raw.get("poiTemplates"), []),
             cityLayout=_coerce_dict(raw.get("cityLayout"), {}),
@@ -1961,6 +2108,7 @@ class WorldState:
             "relationships": copy.deepcopy(self.relationships),
             "agreements": copy.deepcopy(self.agreements),
             "seed": self.seed,
+            "foodEconomyVersion": self.foodEconomyVersion,
             "emergentTemplates": copy.deepcopy(self.emergentTemplates),
             "poiTemplates": copy.deepcopy(self.poiTemplates),
             "cityLayout": copy.deepcopy(self.cityLayout),

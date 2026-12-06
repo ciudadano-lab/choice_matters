@@ -593,6 +593,7 @@ def test_internal_animal_credits_are_hidden_from_client_state():
         "health": 0.8,
         "food_credit": 0.45,
     }])
+    world.foodEconomyVersion = 1
     world.cityLayout["districts"][0]["wild_recovery_credit"] = 0.25
     client_world = build_client_state(
         {"players": {"1": {}}, "world_state": world.to_dict()},
@@ -609,3 +610,4 @@ def test_internal_animal_credits_are_hidden_from_client_state():
     assert "wild_recovery_credit" not in client_world["cityLayout"]["districts"][0]
     assert "wild_population" in client_world["cityLayout"]["districts"][0]
     assert "wild_population_capacity" in client_world["cityLayout"]["districts"][0]
+    assert "foodEconomyVersion" not in client_world

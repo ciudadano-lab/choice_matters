@@ -178,7 +178,11 @@ def fresh_room_state(seed: int | None = None):
         "worldContext": [],
         "worldEra": "",
     }
-    world_state = WorldState.from_room_state(room_state, seed=seed)
+    world_state = WorldState.from_room_state(
+        room_state,
+        seed=seed,
+        rules="current",
+    )
     for slot in [1, 2, 3]:
         player = room_state["players"][str(slot)]
         world_player = next((entry for entry in world_state.players if entry.get("id") == f"player_{slot}"), None)

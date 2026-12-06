@@ -85,6 +85,74 @@ def test_new_world_seeding_is_deterministic_and_references_are_resolved():
         assert set(faction["relationships"]) == faction_ids - {faction["id"]}
 
 
+def test_current_worlds_start_with_fitting_food_assets_without_moving_locations():
+    from animals_content import load_animals_content
+    from animals_system import herd_capacity
+    from crops_content import load_crops_content
+    from farm_system import crop_fit
+    from game_data import fresh_room_state
+
+    content = load_world_content().settlements.defaults
+    crops = load_crops_content()
+    animals = load_animals_content()
+    legacy = generate_initial_world_state([], seed=1)
+    generated = {
+        1: WorldState.from_dict(
+            fresh_room_state(seed=1)["world_state"],
+        ),
+        2: generate_initial_world_state([], seed=2, rules="current"),
+        3: generate_initial_world_state([], seed=3, rules="current"),
+    }
+    repeat = generate_initial_world_state([], seed=3, rules="current")
+    assert repeat.farms == generated[3].farms
+    assert repeat.herds == generated[3].herds
+
+    legacy_coordinates = {
+        location["id"]: location["coordinates"]
+        for location in legacy.locations
+    }
+    assert generated[1].foodEconomyVersion == 1
+    assert {
+        location["id"]: location["coordinates"]
+        for location in generated[1].locations
+    } == legacy_coordinates
+
+    for world in generated.values():
+        assert world.foodEconomyVersion == 1
+        assert len(world.farms) == len(world.settlements) * content.starting_assets.farms_per_settlement
+        assert len(world.herds) == len(world.settlements)
+        locations = {location["id"]: location for location in world.locations}
+        for settlement in world.settlements:
+            location_id = settlement["location_id"]
+            location = locations[location_id]
+            assert settlement["stores"]["food"] == content.starting_assets.food_stores
+            farms = [
+                farm for farm in world.farms
+                if farm["location_id"] == location_id
+            ]
+            herds = [
+                herd for herd in world.herds
+                if herd["location_id"] == location_id
+            ]
+            assert len(farms) == content.starting_assets.farms_per_settlement
+            assert len(herds) == 1
+            for farm in farms:
+                crop = crops.crop_by_id(farm["crop"])
+                assert crop is not None
+                assert crop_fit(
+                    crop,
+                    location["environment"],
+                    world.currentSeason,
+                    crops,
+                )[0]
+            herd = herds[0]
+            species = animals.species_by_id(herd["species"])
+            assert species is not None
+            capacity, reason = herd_capacity(species, location["environment"])
+            assert reason is None
+            assert 0 < herd["count"] <= capacity
+
+
 def test_legacy_room_loads_and_normalizes_settlements_without_converting_npcs():
     old_npc = {
         "id": "npc_player_only",
@@ -115,6 +183,9 @@ def test_legacy_room_loads_and_normalizes_settlements_without_converting_npcs():
 
     assert raw == original
     assert world.npcs == {}
+    assert world.foodEconomyVersion == 0
+    assert world.farms == []
+    assert world.herds == []
     assert world.players[0]["entities"]["knownCharacters"] == [old_npc]
     normalized = world.settlements[0]
     assert normalized["location_id"] == normalized["location"] == "school"

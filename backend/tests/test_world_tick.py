@@ -61,6 +61,87 @@ def test_policy_dispatch_covers_canonical_tactical_taxonomy():
     assert reachable_types == set(TACTICAL_ACTION_TYPES)
 
 
+def test_current_settlement_raids_take_food_and_can_damage_assets(monkeypatch):
+    from world_content import load_world_content
+    import world_tick
+
+    content = load_world_content()
+    raid_rules = content.settlements.defaults.raids.model_copy(
+        update={"food_loss": 4, "asset_damage_chance": 1.0},
+    )
+    defaults = content.settlements.defaults.model_copy(
+        update={"raids": raid_rules},
+    )
+    settlements = content.settlements.model_copy(update={"defaults": defaults})
+    content = content.model_copy(update={"settlements": settlements})
+    monkeypatch.setattr(world_tick, "load_world_content", lambda: content)
+
+    payload = {
+        "currentDay": 14,
+        "foodEconomyVersion": 1,
+        "locations": [{"id": "school", "type": "school"}],
+        "factions": [
+            {"id": "faction_raiders", "resources": {"food": 0, "water": 5}},
+            {"id": "faction_target", "resources": {"food": 0, "water": 5}},
+        ],
+        "settlements": [{
+            "id": "target_settlement",
+            "faction_id": "faction_target",
+            "location_id": "school",
+            "population": 20,
+            "stores": {"food": 20, "water": 20},
+        }],
+        "farms": [{
+            "id": "farm_target",
+            "location_id": "school",
+            "crop": "barley",
+            "size": 1,
+            "quality": 1.0,
+            "status": "growing",
+            "planted_day": 1,
+        }],
+        "herds": [{
+            "id": "herd_target",
+            "species": "goat",
+            "count": 2,
+            "location_id": "school",
+            "health": 1.0,
+        }],
+    }
+
+    first = WorldState.from_dict(payload)
+    second = WorldState.from_dict(payload)
+    for world in (first, second):
+        WorldTick(seed=12, rules="current")._apply_faction_action(
+            world,
+            world.factions[0],
+            "raid_settlements",
+            24,
+        )
+
+    assert first.settlements[0]["stores"]["food"] == 16
+    assert first.factions[0]["resources"]["food"] == 4
+    assert first.farms == second.farms
+    assert first.herds == second.herds
+    assert (
+        first.farms[0]["status"] == "failed"
+        or first.herds[0]["count"] < 2
+        or not first.herds
+    )
+
+    legacy = WorldState.from_dict(payload)
+    legacy.foodEconomyVersion = 0
+    WorldTick(seed=12, rules="current")._apply_faction_action(
+        legacy,
+        legacy.factions[0],
+        "raid_settlements",
+        24,
+    )
+    assert legacy.settlements[0]["stores"]["food"] == 20
+    assert legacy.farms[0]["status"] == "growing"
+    assert len(legacy.herds) == 1
+
+
 def test_resource_policy_focus_reaches_scavenge():
     world_state = WorldState.from_dict({
         "currentDay": 1,
