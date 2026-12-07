@@ -97,6 +97,35 @@ def crop_fit(
     return True, fit_score, None
 
 
+def _interpolate_fertility_curve(points: Any, value: float) -> float:
+    bounded_value = max(0.0, min(1.0, value))
+    for lower, upper in zip(points, points[1:]):
+        if bounded_value <= upper.value:
+            fraction = (bounded_value - lower.value) / (upper.value - lower.value)
+            return lower.multiplier + fraction * (upper.multiplier - lower.multiplier)
+    return points[-1].multiplier
+
+
+def crop_fertility_multiplier(
+    crop: CropDefinition,
+    environment: Any,
+) -> float:
+    if not isinstance(environment, dict):
+        raise ValueError("The location has no effective environment profile.")
+    multipliers = []
+    for stat in ("soil", "water_access"):
+        value = environment.get(stat)
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(float(value))
+        ):
+            raise ValueError(f"The location has no valid {stat} environment value.")
+        points = getattr(crop.fertility_curve, stat)
+        multipliers.append(_interpolate_fertility_curve(points, float(value)))
+    return math.prod(multipliers)
+
+
 def best_fitting_crop(
     candidates: tuple[str, ...],
     environment: Any,
@@ -137,12 +166,22 @@ def best_season_resilient_crop(
             if "winter" in crop.allowed_environment.seasons
             else 0.0
         )
-        annual_yield = sum(
-            season_rule.days
-            * crop.season_yield_multipliers.get(season_rule.id, 0.0)
-            for season_rule in calendar.seasons
-            if season_rule.id in crop.allowed_environment.seasons
-        ) / calendar.days_per_year
+        annual_yield = 0.0
+        for season_rule in calendar.seasons:
+            seasonal_fit, fit_score, _reason = crop_fit(
+                crop,
+                environment,
+                season_rule.id,
+                crops,
+            )
+            if seasonal_fit:
+                annual_yield += (
+                    season_rule.days
+                    * crop.season_yield_multipliers[season_rule.id]
+                    * fit_score
+                )
+        annual_yield /= calendar.days_per_year
+        annual_yield *= crop_fertility_multiplier(crop, environment)
         rank = (
             winter_yield > 0.0,
             annual_yield,
@@ -274,6 +313,10 @@ def farm_daily_harvest(
         "quality": float(farm.get("quality", crop.base_quality)),
         "season": crop.season_yield_multipliers[season],
         "environment_fit": environment_fit,
+        "fertility": crop_fertility_multiplier(
+            crop,
+            location.get("environment"),
+        ),
     }
     raw_yield = crop.base_yield_per_size
     for factor in crop.yield_factors:

@@ -72,6 +72,75 @@ def test_from_dict_skips_current_river_environment_and_road_generation(monkeypat
     assert state == original_state
 
 
+def test_old_environment_profiles_are_rederived_without_moving_locations():
+    world = generate_initial_world_state([], seed=11)
+    state = world.to_dict()
+    state["cityLayout"].pop("environmentProfileVersion")
+    location = next(
+        item
+        for item in state["locations"]
+        if item.get("environment", {}).get("riverDistance") == 1
+        and item.get("type") not in {"paved_lot", "apartment", "industrial"}
+    )
+    location["environment"]["soil"] -= 0.2
+    expected_coordinates = copy.deepcopy(
+        {item["id"]: item.get("coordinates") for item in state["locations"]}
+    )
+
+    restored = WorldState.from_dict(state)
+
+    restored_locations = {item["id"]: item for item in restored.locations}
+    assert {
+        location_id: item.get("coordinates")
+        for location_id, item in restored_locations.items()
+    } == expected_coordinates
+    assert restored_locations[location["id"]]["environment"]["soil"] > location[
+        "environment"
+    ]["soil"]
+    assert (
+        restored.cityLayout["environmentProfileVersion"]
+        == world_state_module.ENVIRONMENT_PROFILE_VERSION
+    )
+
+
+def test_river_soil_bonus_skips_built_over_locations():
+    districts = [{
+        "id": "district_1",
+        "role": "default",
+        "environment": {
+            "soil": 0.6,
+            "water_access": 0.4,
+            "cold": 0.3,
+            "contamination": 0.2,
+        },
+    }]
+    location_types = ("farm", "apartment", "paved_lot", "industrial", "workshop")
+    locations = [
+        {
+            "id": location_type,
+            "type": location_type,
+            "district": "district_1",
+            "coordinates": {"x": 1, "y": 0},
+        }
+        for location_type in location_types
+    ]
+
+    world_state_module.apply_environment_profiles(
+        districts,
+        locations,
+        [{"cells": [[1, 1]]}],
+        seed=11,
+    )
+    profiles = {item["type"]: item["environment"] for item in locations}
+
+    assert profiles["farm"]["soil"] == 1.0
+    assert abs(profiles["apartment"]["soil"] - 0.4) < 1e-12
+    assert profiles["paved_lot"]["soil"] == 0.0
+    assert profiles["industrial"]["soil"] == 0.6
+    assert abs(profiles["workshop"]["soil"] - 0.5) < 1e-12
+    assert all(profile["water_access"] == 0.75 for profile in profiles.values())
+
+
 def test_materialize_poi_adds_a_discovered_location():
     world = generate_initial_world_state([], seed=11)
 

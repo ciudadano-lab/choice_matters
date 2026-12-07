@@ -67,8 +67,28 @@ class CropEnvironment(StrictCropModel):
 
 class CropYieldFactor(StrictCropModel):
     id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
-    source: Literal["size", "quality", "season", "environment_fit"]
+    source: Literal["size", "quality", "season", "environment_fit", "fertility"]
     multiplier: float = Field(ge=0.0, allow_inf_nan=False)
+
+
+class FertilityCurvePoint(StrictCropModel):
+    value: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    multiplier: float = Field(gt=0.0, allow_inf_nan=False)
+
+
+class CropFertilityCurve(StrictCropModel):
+    soil: tuple[FertilityCurvePoint, ...] = Field(min_length=2)
+    water_access: tuple[FertilityCurvePoint, ...] = Field(min_length=2)
+
+    @model_validator(mode="after")
+    def validate_curves(self) -> CropFertilityCurve:
+        for points in (self.soil, self.water_access):
+            values = [point.value for point in points]
+            if values != sorted(values) or len(set(values)) != len(values):
+                raise ValueError("fertility curve points must be in unique ascending order")
+            if values[0] != 0.0 or values[-1] != 1.0:
+                raise ValueError("fertility curves must cover values from 0 to 1")
+        return self
 
 
 class CropDefinition(StrictCropModel):
@@ -80,6 +100,7 @@ class CropDefinition(StrictCropModel):
     base_quality: float = Field(gt=0.0, le=1.0, allow_inf_nan=False)
     daily_failure_chance: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
     season_yield_multipliers: dict[str, float]
+    fertility_curve: CropFertilityCurve
     yield_factors: tuple[CropYieldFactor, ...] = Field(min_length=1)
 
     @model_validator(mode="after")
@@ -104,6 +125,8 @@ class CropDefinition(StrictCropModel):
         factor_ids = [factor.id for factor in self.yield_factors]
         if len(set(factor_ids)) != len(factor_ids):
             raise ValueError("crop yield factor ids must be unique")
+        if sum(factor.source == "fertility" for factor in self.yield_factors) != 1:
+            raise ValueError("each crop must have exactly one fertility yield factor")
         return self
 
 

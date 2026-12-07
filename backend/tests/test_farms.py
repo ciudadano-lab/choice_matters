@@ -1,9 +1,10 @@
 import copy
+import math
 
 import settlement_tick as settlement_tick_module
 from factor_library import get_library
 from crops_content import CropsContent, load_crops_content
-from farm_system import crop_fit
+from farm_system import crop_fit, crop_fertility_multiplier
 from plan_features import PlanFeatures
 from simulation_engine import SimulationEngine, StructuredAction
 from world_content import load_world_content
@@ -413,8 +414,95 @@ def test_yield_factors_are_data_driven_and_multiply():
         content=tuned_content,
     )
 
-    assert baseline == 2
+    assert baseline == 3
     assert tuned == 1
+
+
+def test_fertility_scales_yield_independently_of_environment_fit():
+    crops = load_crops_content()
+    crop = crops.crop_by_id("barley")
+    assert crop is not None
+    environments = [
+        {"soil": soil, "water_access": 0.5, "cold": 0.3}
+        for soil in (0.32, 0.5, 1.0)
+    ]
+    fits = [
+        crop_fit(crop, environment, "spring", crops)
+        for environment in environments
+    ]
+    fertility = [
+        crop_fertility_multiplier(crop, environment)
+        for environment in environments
+    ]
+
+    assert [fit[0] for fit in fits] == [True, True, True]
+    assert [fit[1] for fit in fits] == [1.0, 1.0, 1.0]
+    assert all(
+        math.isclose(actual, expected)
+        for actual, expected in zip(fertility, (1.0, 1.15, 1.8))
+    )
+
+    farm = {
+        "id": "fertility_test",
+        "location_id": "school",
+        "crop": "barley",
+        "size": 1,
+        "quality": 1.0,
+        "status": "growing",
+        "planted_day": 1,
+    }
+
+    def harvest_total(environment):
+        location = {"id": "school", "environment": environment}
+        state = {
+            "currentDay": 1,
+            "weather": "clear",
+            "locations": [location],
+            "players": [],
+        }
+        local_farm = copy.deepcopy(farm)
+        return sum(
+            settlement_tick_module.farm_daily_harvest(
+                local_farm,
+                location,
+                state,
+                day=day,
+                seed=18,
+                content=crops,
+            )
+            for day in range(22, 101)
+        )
+
+    assert harvest_total(environments[2]) > harvest_total(environments[0])
+
+
+def test_fertility_does_not_change_legacy_settlement_harvests():
+    farm = {
+        "id": "legacy_farm",
+        "location_id": "school",
+        "crop": "barley",
+        "size": 3,
+        "quality": 1.0,
+        "status": "growing",
+        "planted_day": 1,
+        "yield_credit": 0.0,
+    }
+    with_farm = _world(food=20, farms=[farm])
+    without_farm = _world(food=20)
+
+    SettlementTick(18, rules="legacy").advance_days(
+        with_farm,
+        1,
+        first_day=22,
+    )
+    SettlementTick(18, rules="legacy").advance_days(
+        without_farm,
+        1,
+        first_day=22,
+    )
+
+    assert with_farm.settlements[0]["stores"] == without_farm.settlements[0]["stores"]
+    assert with_farm.farms[0]["yield_credit"] == 0.0
 
 
 def test_daily_harvest_respects_food_cap_and_daily_change_clamp():

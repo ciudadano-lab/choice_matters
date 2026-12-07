@@ -53,6 +53,7 @@ class LocationTypeModifier(StrictEnvironmentModel):
 class RiverDistanceOverride(StrictEnvironmentModel):
     maximum_distance_cells: StrictInt = Field(ge=0)
     water_access_delta: float = Field(ge=0.0, le=1.0)
+    soil_delta: float = Field(default=0.0, ge=0.0, le=1.0)
 
 
 class RiverGenerationRules(StrictEnvironmentModel):

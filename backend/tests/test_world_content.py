@@ -89,6 +89,7 @@ def test_current_worlds_start_with_fitting_food_assets_without_moving_locations(
     from animals_content import load_animals_content
     from animals_system import herd_capacity
     from crops_content import load_crops_content
+    from environment_content import load_environment_content
     from farm_system import best_season_resilient_crop, crop_fit
     from game_data import fresh_room_state
 
@@ -184,7 +185,16 @@ def test_current_worlds_start_with_fitting_food_assets_without_moving_locations(
         location for location in generated[2].locations
         if location["id"] == ironworks["location_id"]
     )
-    assert low_soil_ironworks["environment"]["soil"] < 0.1
+    environment = low_soil_ironworks["environment"]
+    river_soil_delta = next(
+        (
+            override.soil_delta
+            for override in load_environment_content().river_distance_overrides
+            if environment["riverDistance"] <= override.maximum_distance_cells
+        ),
+        0.0,
+    )
+    assert environment["soil"] - river_soil_delta < 0.1
     assert any(
         herd["location_id"] == low_soil_ironworks["id"]
         and herd["species"] == "goat"

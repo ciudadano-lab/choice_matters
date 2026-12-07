@@ -13,6 +13,7 @@ from crops_content import load_crops_content
 from farm_system import (
     best_season_resilient_crop,
     crop_fit,
+    crop_fertility_multiplier,
     farm_daily_harvest,
     resolve_farm_size,
     stable_farm_id,
@@ -491,6 +492,7 @@ class SettlementTick:
                     * quality
                     * crop.season_yield_multipliers[season.id]
                     * fit_score
+                    * crop_fertility_multiplier(crop, environment)
                     * (1.0 - crop.daily_failure_chance)
                 )
             yearly_yield.append(annual_yield / calendar.days_per_year)

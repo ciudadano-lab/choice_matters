@@ -72,8 +72,8 @@
     "workshop": {"soil": -0.1}
   },
   "river_distance_overrides": [
-    {"maximum_distance_cells": 1, "water_access_delta": 0.35},
-    {"maximum_distance_cells": 3, "water_access_delta": 0.15}
+    {"maximum_distance_cells": 1, "water_access_delta": 0.35, "soil_delta": 0.2},
+    {"maximum_distance_cells": 3, "water_access_delta": 0.15, "soil_delta": 0.1}
   ],
   "river": {
     "width": 1.0,

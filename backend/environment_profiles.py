@@ -12,6 +12,10 @@ from environment_content import (
 from road_network import _stable_hash
 
 
+ENVIRONMENT_PROFILE_VERSION = 2
+_BUILT_OVER_LOCATION_TYPES = {"paved_lot", "apartment", "industrial"}
+
+
 class EnvironmentProfile(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -110,6 +114,11 @@ def apply_environment_profiles(
             for override in active_content.river_distance_overrides:
                 if distance <= override.maximum_distance_cells:
                     base["water_access"] += override.water_access_delta
+                    is_built_over = location_type in _BUILT_OVER_LOCATION_TYPES
+                    if modifier is not None and modifier.soil < 0.0:
+                        is_built_over = True
+                    if not is_built_over:
+                        base["soil"] += override.soil_delta
                     break
 
         location["environment"] = {

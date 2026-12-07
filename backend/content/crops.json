@@ -56,11 +56,29 @@
         "fall": 0.95,
         "winter": 0.37
       },
+      "fertility_curve": {
+        "soil": [
+          {"value": 0.0, "multiplier": 0.2},
+          {"value": 0.2, "multiplier": 0.55},
+          {"value": 0.32, "multiplier": 1.0},
+          {"value": 0.5, "multiplier": 1.15},
+          {"value": 0.75, "multiplier": 1.45},
+          {"value": 1.0, "multiplier": 1.8}
+        ],
+        "water_access": [
+          {"value": 0.0, "multiplier": 0.92},
+          {"value": 0.25, "multiplier": 0.97},
+          {"value": 0.5, "multiplier": 1.0},
+          {"value": 0.75, "multiplier": 1.04},
+          {"value": 1.0, "multiplier": 1.08}
+        ]
+      },
       "yield_factors": [
         {"id": "size", "source": "size", "multiplier": 1.0},
         {"id": "quality", "source": "quality", "multiplier": 1.0},
         {"id": "season", "source": "season", "multiplier": 1.0},
-        {"id": "environment_fit", "source": "environment_fit", "multiplier": 1.0}
+        {"id": "environment_fit", "source": "environment_fit", "multiplier": 1.0},
+        {"id": "fertility", "source": "fertility", "multiplier": 1.0}
       ]
     },
     {
@@ -94,11 +112,29 @@
         "fall": 0.95,
         "winter": 0.9
       },
+      "fertility_curve": {
+        "soil": [
+          {"value": 0.0, "multiplier": 0.35},
+          {"value": 0.2, "multiplier": 0.7},
+          {"value": 0.32, "multiplier": 1.0},
+          {"value": 0.5, "multiplier": 1.15},
+          {"value": 0.75, "multiplier": 1.4},
+          {"value": 1.0, "multiplier": 1.7}
+        ],
+        "water_access": [
+          {"value": 0.0, "multiplier": 0.92},
+          {"value": 0.25, "multiplier": 0.97},
+          {"value": 0.5, "multiplier": 1.0},
+          {"value": 0.75, "multiplier": 1.04},
+          {"value": 1.0, "multiplier": 1.08}
+        ]
+      },
       "yield_factors": [
         {"id": "size", "source": "size", "multiplier": 1.0},
         {"id": "quality", "source": "quality", "multiplier": 1.0},
         {"id": "season", "source": "season", "multiplier": 1.0},
-        {"id": "environment_fit", "source": "environment_fit", "multiplier": 1.0}
+        {"id": "environment_fit", "source": "environment_fit", "multiplier": 1.0},
+        {"id": "fertility", "source": "fertility", "multiplier": 1.0}
       ]
     },
     {
@@ -130,11 +166,29 @@
         "spring": 1.0,
         "summer": 1.05
       },
+      "fertility_curve": {
+        "soil": [
+          {"value": 0.0, "multiplier": 0.1},
+          {"value": 0.2, "multiplier": 0.35},
+          {"value": 0.32, "multiplier": 1.0},
+          {"value": 0.5, "multiplier": 1.15},
+          {"value": 0.75, "multiplier": 1.5},
+          {"value": 1.0, "multiplier": 1.8}
+        ],
+        "water_access": [
+          {"value": 0.0, "multiplier": 0.9},
+          {"value": 0.25, "multiplier": 0.96},
+          {"value": 0.5, "multiplier": 1.0},
+          {"value": 0.75, "multiplier": 1.08},
+          {"value": 1.0, "multiplier": 1.15}
+        ]
+      },
       "yield_factors": [
         {"id": "size", "source": "size", "multiplier": 1.0},
         {"id": "quality", "source": "quality", "multiplier": 1.0},
         {"id": "season", "source": "season", "multiplier": 1.0},
-        {"id": "environment_fit", "source": "environment_fit", "multiplier": 1.0}
+        {"id": "environment_fit", "source": "environment_fit", "multiplier": 1.0},
+        {"id": "fertility", "source": "fertility", "multiplier": 1.0}
       ]
     },
     {
@@ -166,11 +220,29 @@
         "spring": 0.95,
         "summer": 1.1
       },
+      "fertility_curve": {
+        "soil": [
+          {"value": 0.0, "multiplier": 0.08},
+          {"value": 0.2, "multiplier": 0.3},
+          {"value": 0.32, "multiplier": 1.0},
+          {"value": 0.5, "multiplier": 1.15},
+          {"value": 0.75, "multiplier": 1.5},
+          {"value": 1.0, "multiplier": 1.8}
+        ],
+        "water_access": [
+          {"value": 0.0, "multiplier": 0.8},
+          {"value": 0.25, "multiplier": 0.9},
+          {"value": 0.5, "multiplier": 1.0},
+          {"value": 0.75, "multiplier": 1.1},
+          {"value": 1.0, "multiplier": 1.2}
+        ]
+      },
       "yield_factors": [
         {"id": "size", "source": "size", "multiplier": 1.0},
         {"id": "quality", "source": "quality", "multiplier": 1.0},
         {"id": "season", "source": "season", "multiplier": 1.0},
-        {"id": "environment_fit", "source": "environment_fit", "multiplier": 1.0}
+        {"id": "environment_fit", "source": "environment_fit", "multiplier": 1.0},
+        {"id": "fertility", "source": "fertility", "multiplier": 1.0}
       ]
     }
   ]

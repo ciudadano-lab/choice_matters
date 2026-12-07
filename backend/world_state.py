@@ -10,7 +10,10 @@ from typing import Any, Literal
 from animals_system import normalize_district_wildlife
 from calendar_data import calendar_for_day
 from environment_content import load_environment_content
-from environment_profiles import apply_environment_profiles
+from environment_profiles import (
+    ENVIRONMENT_PROFILE_VERSION,
+    apply_environment_profiles,
+)
 from river_network import generate_river_features
 from road_network import _node_cells, attach_location, generate_road_network
 from economy import get_starting_resources
@@ -886,6 +889,8 @@ def _ensure_river_and_environment(world_state: "WorldState") -> bool:
             for location in world_state.locations
         )
         and _has_current_environment_profiles(districts, world_state.locations)
+        and world_state.cityLayout.get("environmentProfileVersion")
+        == ENVIRONMENT_PROFILE_VERSION
         and all(
             isinstance(feature.get("bridges"), list)
             for feature in world_state.geography
@@ -923,7 +928,12 @@ def _ensure_river_and_environment(world_state: "WorldState") -> bool:
         ] + generated_rivers
         changed = True
 
-    if not _has_current_environment_profiles(districts, world_state.locations) or not valid_main_river:
+    if (
+        not _has_current_environment_profiles(districts, world_state.locations)
+        or not valid_main_river
+        or world_state.cityLayout.get("environmentProfileVersion")
+        != ENVIRONMENT_PROFILE_VERSION
+    ):
         apply_environment_profiles(
             world_state.cityLayout.get("districts", []),
             world_state.locations,
@@ -933,6 +943,9 @@ def _ensure_river_and_environment(world_state: "WorldState") -> bool:
                 if feature.get("type") == "river"
             ],
             world_state.seed,
+        )
+        world_state.cityLayout["environmentProfileVersion"] = (
+            ENVIRONMENT_PROFILE_VERSION
         )
         changed = True
 
@@ -1581,6 +1594,7 @@ def _append_materialized_location(
         ],
         seed,
     )
+    city_layout["environmentProfileVersion"] = ENVIRONMENT_PROFILE_VERSION
     _sync_river_bridges(
         geography,
         road_network,
@@ -1835,6 +1849,7 @@ def generate_initial_world_state(
         river_features,
         seed,
     )
+    world.cityLayout["environmentProfileVersion"] = ENVIRONMENT_PROFILE_VERSION
     normalize_district_wildlife(world.cityLayout, seed)
     river_cells = _river_cell_set(river_features)
     world.cityLayout["roadNetwork"] = generate_road_network(
