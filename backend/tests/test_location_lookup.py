@@ -2,7 +2,7 @@ import copy
 
 import pytest
 
-from location_lookup import resolve_location_id
+from location_lookup import resolve_cell_target, resolve_location_id
 from probability_engine import run_chain
 from simulation_engine import SimulationEngine, StructuredAction
 from world_state import generate_initial_world_state
@@ -43,6 +43,53 @@ def test_resolve_location_id_supports_dict_locations():
 
     assert resolve_location_id(state, "market_1") == "market_1"
     assert resolve_location_id(state, "EAST MARKET") == "market_1"
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        ("12,7", (12, 7)),
+        ("cell 12 7", (12, 7)),
+        ("-1, 7", (-1, 7)),
+    ],
+)
+def test_resolve_cell_target_accepts_explicit_coordinates(target, expected):
+    assert resolve_cell_target({"locations": []}, target) == expected
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        ("2 cells east of the Diner", (8, 7)),
+        ("1 cell north of Diner.", (6, 8)),
+        ("3 cells west of location_diner", (3, 7)),
+    ],
+)
+def test_resolve_cell_target_accepts_offsets_from_known_locations(
+    target,
+    expected,
+):
+    state = {
+        "locations": [{
+            "id": "location_diner",
+            "name": "The Diner",
+            "coordinates": {"x": 6, "y": 7},
+        }]
+    }
+
+    assert resolve_cell_target(state, target) == expected
+
+
+def test_resolve_cell_target_rejects_ambiguous_or_unrecognized_references():
+    duplicate_names = {
+        "locations": [
+            {"id": "diner_a", "name": "Diner", "coordinates": {"x": 1, "y": 1}},
+            {"id": "diner_b", "name": "Diner", "coordinates": {"x": 5, "y": 5}},
+        ]
+    }
+
+    assert resolve_cell_target(duplicate_names, "1 cell north of Diner") is None
+    assert resolve_cell_target(duplicate_names, "near the Diner") is None
 
 
 @pytest.mark.parametrize("action_type", ["search", "scavenge"])

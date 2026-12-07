@@ -5,10 +5,105 @@ from pathlib import Path
 
 import pytest
 
+import simulation_engine as simulation_engine_module
 from action_registry import ActionDefinition
 from simulation_engine import SimulationEngine, StructuredAction
 from world_state import WorldState
 from world_tick import WorldTick, WorldEventQueue
+
+
+def _free_cell_founding_state():
+    return {
+        "seed": 41,
+        "currentDay": 1,
+        "currentTime": "08:00",
+        "players": [{
+            "id": "player_1",
+            "name": "Player 1",
+            "health": 100,
+            "stamina": 100,
+            "hunger": 40,
+            "thirst": 40,
+            "stress": 20,
+            "location": "Home",
+            "skills": ["survival"],
+            "inventory": [],
+            "alive": True,
+            "trustRelationships": {},
+            "loyalty": 0.5,
+            "fear": 0.2,
+            "resentment": 0.0,
+            "currentActivity": "observing",
+        }],
+        "locations": [],
+        "settlements": [],
+        "resources": {
+            "food": 15,
+            "water": 15,
+            "building_materials": 3,
+        },
+        "geography": [],
+        "cityLayout": {
+            "gridSize": 4,
+            "districts": [{
+                "id": "district_test",
+                "name": "Test",
+                "role": "default",
+                "area": {"x": 0, "y": 0, "width": 4, "height": 4},
+                "environment": {
+                    "soil": 0.5,
+                    "water_access": 0.5,
+                    "cold": 0.5,
+                    "contamination": 0.2,
+                },
+            }],
+            "roadNetwork": {"riverCells": []},
+        },
+    }
+
+
+def _free_cell_in_world(state):
+    grid = state["cityLayout"]["gridSize"]
+    occupied = {
+        (location["coordinates"]["x"], location["coordinates"]["y"])
+        for location in state["locations"]
+        if isinstance(location, dict) and isinstance(location.get("coordinates"), dict)
+    }
+    occupied.update(
+        tuple(cell)
+        for cell in state["cityLayout"]["roadNetwork"].get("riverCells", [])
+        if isinstance(cell, list) and len(cell) == 2
+    )
+    occupied.update(
+        (settlement["coordinates"]["x"], settlement["coordinates"]["y"])
+        for settlement in state["settlements"]
+        if isinstance(settlement, dict)
+        and isinstance(settlement.get("coordinates"), dict)
+    )
+    for district in state["cityLayout"]["districts"]:
+        area = district["area"]
+        for y in range(area["y"], area["y"] + area["height"]):
+            for x in range(area["x"], area["x"] + area["width"]):
+                if 0 <= x < grid and 0 <= y < grid and (x, y) not in occupied:
+                    return x, y
+    raise AssertionError("Generated map has no free cell for a founding test.")
+
+
+def _generated_founding_world(seed=137):
+    from world_state import generate_initial_world_state
+
+    state = generate_initial_world_state([], seed, rules="current").to_dict()
+    state["players"] = [
+        {"id": "player_1", "name": "Player 1", "location": "Unknown Shelter"},
+        {"id": "player_2", "name": "Player 2", "location": "Unknown Shelter"},
+    ]
+    state["resources"] = {
+        "food": 15,
+        "water": 15,
+        "building_materials": 3,
+        "medical_supplies": 2,
+    }
+    return state
 
 
 def test_simulation_engine_applies_travel_deterministically():
@@ -674,6 +769,280 @@ def test_current_establish_settlement_keeps_starting_population_and_grant():
     assert settlement["stores"]["water"] > 0
     assert location["isSettled"] is True
     assert location["settlementId"] == settlement["id"]
+    assert result.resourceChanges == {"food": -2, "water": -1}
+
+
+def test_current_establish_settlement_rejects_unknown_location_without_state_change():
+    world = {
+        "currentDay": 4,
+        "players": [{"id": "player_1", "location": "school"}],
+        "locations": [{
+            "id": "school",
+            "name": "Westwood School",
+            "coordinates": {"x": 5, "y": 6},
+        }],
+        "settlements": [],
+        "resources": {"food": 6, "water": 6},
+    }
+    original = copy.deepcopy(world)
+    action = StructuredAction(
+        actionId="unknown-settlement-location",
+        actionType="establish_settlement",
+        actor="player_1",
+        target="the river bend east of the diner",
+        timeCost=3,
+        resourceCost={"food": 2, "water": 1},
+    )
+
+    result = SimulationEngine(seed=11).apply(world, action, rules="current")
+
+    assert result.rejected is True
+    assert result.rejectionReason == (
+        "Could not resolve a free-cell target; specify grid coordinates "
+        "or an offset from a known location."
+    )
+    assert result.updatedWorldState == original
+    assert world == original
+
+
+def test_legacy_establish_settlement_still_accepts_unknown_location():
+    world = {
+        "currentDay": 4,
+        "players": [{"id": "player_1", "location": "school"}],
+        "locations": [{
+            "id": "school",
+            "name": "Westwood School",
+            "coordinates": {"x": 5, "y": 6},
+        }],
+        "settlements": [],
+        "resources": {"food": 6, "water": 6},
+    }
+    action = StructuredAction(
+        actionId="legacy-unknown-settlement-location",
+        actionType="establish_settlement",
+        actor="player_1",
+        target="the river bend east of the diner",
+        timeCost=3,
+        resourceCost={"food": 2, "water": 1},
+    )
+
+    result = SimulationEngine(seed=11).apply(world, action, rules="legacy")
+
+    assert result.rejected is False
+    assert result.resourceChanges == {"food": -2, "water": -1}
+    settlement = result.updatedWorldState["settlements"][0]
+    assert settlement["location"] == action.target
+    assert settlement["coordinates"] == {"x": 0, "y": 0}
+
+
+@pytest.mark.parametrize(
+    ("case", "target", "expected_reason"),
+    [
+        ("free", "4,2", "outside the 4x4 map"),
+        ("river", "2,2", "is a river cell"),
+        ("location", "2,2", "already occupied by a location"),
+        ("founded_site", "2,2", "already hosts a founded site"),
+        ("settlement", "2,2", "already hosts a settlement"),
+    ],
+)
+def test_current_free_cell_founding_rejects_invalid_cells_without_mutation(
+    case,
+    target,
+    expected_reason,
+):
+    world = _free_cell_founding_state()
+    if case == "river":
+        world["cityLayout"]["roadNetwork"]["riverCells"] = [[2, 2]]
+        world["geography"] = [{"type": "river", "cells": [[2, 2]]}]
+    elif case in {"location", "founded_site"}:
+        location = {
+            "id": "existing_site",
+            "name": "Existing Site",
+            "type": "founded_site" if case == "founded_site" else "school",
+            "coordinates": {"x": 2, "y": 2},
+        }
+        if case == "founded_site":
+            location["playerFounded"] = True
+        world["locations"].append(location)
+    elif case == "settlement":
+        world["settlements"].append({
+            "id": "existing_settlement",
+            "location_id": "missing_location",
+            "coordinates": {"x": 2, "y": 2},
+        })
+
+    original = copy.deepcopy(world)
+    action = StructuredAction(
+        actionId=f"invalid-cell-{case}",
+        actionType="establish_settlement",
+        actor="player_1",
+        target=target,
+    )
+
+    result = SimulationEngine(seed=41).apply(world, action, rules="current")
+
+    assert result.rejected is True
+    assert expected_reason in result.rejectionReason
+    assert result.updatedWorldState == original
+    assert world == original
+
+
+def test_current_free_cell_founding_creates_a_discovered_site_and_preserves_old_roads():
+    from information_layer import InformationLayer
+
+    world = _generated_founding_world()
+    x, y = _free_cell_in_world(world)
+    previous_links = copy.deepcopy(world["cityLayout"]["roadNetwork"]["links"])
+    action = StructuredAction(
+        actionId="found-free-cell",
+        actionType="establish_settlement",
+        actor="player_1",
+        target=f"cell {x} {y}",
+    )
+
+    result = SimulationEngine(seed=17).apply(world, action, rules="current")
+
+    assert result.rejected is False
+    site = next(
+        location
+        for location in result.updatedWorldState["locations"]
+        if location.get("playerFounded") is True
+    )
+    settlement = next(
+        item
+        for item in result.updatedWorldState["settlements"]
+        if item.get("id") == action.actionId
+    )
+    assert site["type"] == "founded_site"
+    assert site["locationKind"] == "player_founded"
+    assert site["discovered"] is True
+    assert site["founderId"] == "player_1"
+    assert site["coordinates"] == {"x": x, "y": y}
+    assert site["district"] in {
+        district["id"]
+        for district in result.updatedWorldState["cityLayout"]["districts"]
+        if (
+            district["area"]["x"] <= x < district["area"]["x"] + district["area"]["width"]
+            and district["area"]["y"] <= y < district["area"]["y"] + district["area"]["height"]
+        )
+    }
+    assert site["environment"]
+    assert settlement["location_id"] == site["id"]
+    assert settlement["founderId"] == "player_1"
+    assert 3 <= settlement["population"] <= 10
+    event = next(
+        item
+        for item in result.worldEventsTriggered
+        if item["type"] == "settlement"
+    )
+    assert event["roadConnected"] is True
+    attached_links = result.updatedWorldState["cityLayout"]["roadNetwork"]["links"]
+    assert json.dumps(
+        attached_links[:len(previous_links)],
+        sort_keys=True,
+        separators=(",", ":"),
+    ) == json.dumps(previous_links, sort_keys=True, separators=(",", ":"))
+    assert result.resourceChanges == {
+        "food": -2,
+        "water": -1,
+        "building_materials": -1,
+    }
+
+    information_layer = InformationLayer()
+    founder_world = information_layer.get_player_known_world(
+        result.updatedWorldState,
+        player_id="player_1",
+    )
+    other_world = information_layer.get_player_known_world(
+        result.updatedWorldState,
+        player_id="player_2",
+    )
+    assert site["id"] in {item["id"] for item in founder_world["locations"]}
+    assert site["id"] not in {item["id"] for item in other_world["locations"]}
+    assert settlement["id"] in {item["id"] for item in founder_world["settlements"]}
+
+
+def test_current_free_cell_site_id_is_deterministic_from_seed_and_cell():
+    world = _generated_founding_world(seed=211)
+    x, y = _free_cell_in_world(world)
+    engine = SimulationEngine(seed=99)
+
+    first = engine.apply(
+        copy.deepcopy(world),
+        StructuredAction(
+            actionId="first-founding-at-cell",
+            actionType="establish_settlement",
+            actor="player_1",
+            target=f"{x},{y}",
+        ),
+        rules="current",
+    )
+    second = engine.apply(
+        copy.deepcopy(world),
+        StructuredAction(
+            actionId="second-founding-at-cell",
+            actionType="establish_settlement",
+            actor="player_1",
+            target=f"{x},{y}",
+        ),
+        rules="current",
+    )
+
+    first_site = next(
+        location
+        for location in first.updatedWorldState["locations"]
+        if location.get("playerFounded") is True
+    )
+    second_site = next(
+        location
+        for location in second.updatedWorldState["locations"]
+        if location.get("playerFounded") is True
+    )
+    assert first_site["id"] == second_site["id"]
+
+
+def test_current_founding_keeps_site_unconnected_when_road_attachment_fails(
+    monkeypatch,
+):
+    world = _generated_founding_world(seed=307)
+    x, y = _free_cell_in_world(world)
+    old_network = copy.deepcopy(world["cityLayout"]["roadNetwork"])
+
+    def fail_attachment(*args, **kwargs):
+        raise ValueError("No compatible road route.")
+
+    monkeypatch.setattr(
+        simulation_engine_module,
+        "attach_location",
+        fail_attachment,
+    )
+    result = SimulationEngine(seed=19).apply(
+        world,
+        StructuredAction(
+            actionId="unconnected-foundation",
+            actionType="establish_settlement",
+            actor="player_1",
+            target=f"{x},{y}",
+        ),
+        rules="current",
+    )
+
+    site = next(
+        location
+        for location in result.updatedWorldState["locations"]
+        if location.get("playerFounded") is True
+    )
+    event = next(
+        item
+        for item in result.worldEventsTriggered
+        if item["type"] == "settlement"
+    )
+    assert event["roadConnected"] is False
+    assert event["roadFailureReason"] == "No compatible road route."
+    assert "No compatible road route." in result.informationDiscovered[0]["content"]
+    assert site["connections"] == []
+    assert site["id"] not in result.updatedWorldState["cityLayout"]["roadNetwork"]["access"]
+    assert result.updatedWorldState["cityLayout"]["roadNetwork"] == old_network
 
 
 def test_establish_settlement_dedupes_same_location_and_grows_population():

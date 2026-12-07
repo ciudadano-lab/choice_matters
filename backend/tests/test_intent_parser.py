@@ -161,6 +161,54 @@ def test_parser_recognizes_each_tactical_action(command, expected_type):
     assert [action.actionType for action in actions] == [expected_type]
 
 
+@pytest.mark.parametrize(
+    ("command", "target"),
+    [
+        ("Establish a settlement at 12,7.", "12,7"),
+        ("Establish a settlement at cell 12 7.", "cell 12 7"),
+        (
+            "Establish a settlement 2 cells east of the Diner.",
+            "2 cells east of the Diner",
+        ),
+    ],
+)
+def test_settlement_parser_preserves_free_cell_targets(command, target):
+    world = build_world_state().to_dict()
+    world["locations"] = [{
+        "id": "diner",
+        "name": "The Diner",
+        "coordinates": {"x": 5, "y": 7},
+    }]
+
+    actions, error = parse_player_intent(
+        command,
+        actor="player_1",
+        world_state=world,
+    )
+
+    assert error is None
+    assert actions[0].actionType == "establish_settlement"
+    assert actions[0].target == target
+
+
+def test_settlement_parser_does_not_replace_an_unclear_target_with_default():
+    world = build_world_state().to_dict()
+    world["locations"] = [{
+        "id": "school",
+        "name": "School",
+        "coordinates": {"x": 5, "y": 7},
+    }]
+
+    actions, error = parse_player_intent(
+        "Establish a settlement at an unclear place.",
+        actor="player_1",
+        world_state=world,
+    )
+
+    assert error is None
+    assert actions[0].target == "an unclear place"
+
+
 def test_farm_parser_extracts_crop_size_and_location():
     actions, error = parse_player_intent(
         "Plant a medium rice farm at the school.",

@@ -190,6 +190,26 @@ class SettlementHysteresis(StrictContentModel):
     recovery_margin: StrictInt = Field(ge=0)
 
 
+class SettlementFreeCellFoundingCost(StrictContentModel):
+    food: StrictInt = Field(ge=0)
+    water: StrictInt = Field(ge=0)
+    building_materials: StrictInt = Field(ge=0)
+
+
+class SettlementFreeCellFoundingRules(StrictContentModel):
+    cost: SettlementFreeCellFoundingCost
+    minimum_starting_group: StrictInt = Field(gt=0)
+    maximum_starting_group: StrictInt = Field(gt=0)
+
+    @model_validator(mode="after")
+    def validate_starting_group(self) -> SettlementFreeCellFoundingRules:
+        if self.maximum_starting_group < self.minimum_starting_group:
+            raise ValueError(
+                "The maximum starting group must be at least its minimum."
+            )
+        return self
+
+
 class SettlementDefaults(StrictContentModel):
     morale: StrictInt = Field(ge=0, le=100)
     unrest: StrictInt = Field(ge=0, le=100)
@@ -200,6 +220,7 @@ class SettlementDefaults(StrictContentModel):
     needs_thresholds: dict[str, StrictInt]
     legacy_grace_days: StrictInt = Field(ge=0)
     foundation_grant: dict[str, StrictInt]
+    free_cell_founding: SettlementFreeCellFoundingRules
     starting_assets: SettlementStartingAssets
     npc_farming: SettlementNpcFarmingRules
     food_store_caps_by_tier: dict[str, StrictInt]

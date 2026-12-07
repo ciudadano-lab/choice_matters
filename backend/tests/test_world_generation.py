@@ -2,6 +2,10 @@ import copy
 
 import road_network as road_routes
 import world_state as world_state_module
+from environment_profiles import (
+    apply_environment_profiles,
+    environment_profile_for_coordinates,
+)
 from game_data import fresh_room_state
 from simulation_engine import StructuredAction, SimulationEngine
 from world_state import LOCATION_RESOURCE_PROFILES, WorldState, _assign_coordinates, _make_location, _generate_districts, generate_initial_world_state, materialize_poi, settlement_tier
@@ -37,6 +41,42 @@ def test_generate_initial_world_state_has_three_layers():
 
     assert world.poiTemplates
     assert any(template["name"] == "The Red Door" for template in world.poiTemplates)
+
+
+def test_raw_cell_environment_matches_the_location_environment_formula():
+    district = {
+        "id": "district_test",
+        "role": "default",
+        "environment": {
+            "soil": 0.45,
+            "water_access": 0.6,
+            "cold": 0.35,
+            "contamination": 0.2,
+        },
+    }
+    coordinates = {"x": 5, "y": 5}
+    rivers = [{"type": "river", "cells": [[4, 5], [4, 6]]}]
+    location = {
+        "id": "location_test",
+        "district": district["id"],
+        "type": "school",
+        "coordinates": copy.deepcopy(coordinates),
+    }
+
+    apply_environment_profiles(
+        [district],
+        [location],
+        rivers,
+        seed=17,
+    )
+    raw_cell_environment = environment_profile_for_coordinates(
+        coordinates,
+        district,
+        "school",
+        rivers,
+    )
+
+    assert location["environment"] == raw_cell_environment
 
 
 def test_from_dict_skips_current_river_environment_and_road_generation(monkeypatch):

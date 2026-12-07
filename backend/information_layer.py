@@ -445,6 +445,22 @@ class InformationLayer:
             level=level,
         )
 
+    def discover_location(
+        self,
+        world_state: WorldState | dict[str, Any],
+        *,
+        player_id: str,
+        location_id: str,
+        level: str,
+    ) -> None:
+        self._record_discovery(
+            world_state,
+            player_id=player_id,
+            entity_type="locations",
+            entity_id=location_id,
+            level=level,
+        )
+
     def get_player_known_world(
         self,
         world_state: WorldState | dict[str, Any],
@@ -508,10 +524,37 @@ class InformationLayer:
         }
         locations = known_world.get("locations", [])
         if isinstance(locations, list):
+            locations = list(locations)
             scoped_information = self.get_visible_state(
                 state,
                 player_id=player_id,
             )
+            known_location_ids = {
+                str(location.get("id"))
+                for location in locations
+                if isinstance(location, dict) and location.get("id") is not None
+            }
+            personal_locations = player_record.get("locations", {})
+            if isinstance(personal_locations, dict):
+                for location_id in sorted(personal_locations):
+                    if (
+                        personal_locations[location_id]
+                        not in self._discovery_ranks
+                        or str(location_id) in known_location_ids
+                    ):
+                        continue
+                    location = next(
+                        (
+                            item
+                            for item in self._get_locations(state)
+                            if item.get("id") == location_id
+                            and item.get("playerFounded") is True
+                        ),
+                        None,
+                    )
+                    if location is not None:
+                        locations.append(location)
+                        known_location_ids.add(str(location_id))
             result["locations"] = [
                 {
                     **copy.deepcopy(location),

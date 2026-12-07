@@ -74,6 +74,71 @@ def _river_cells(rivers: list[dict[str, Any]]) -> list[tuple[int, int]]:
     return cells
 
 
+def environment_profile_for_coordinates(
+    coordinates: Any,
+    district: dict[str, Any],
+    location_type: str,
+    rivers: list[dict[str, Any]],
+    content: EnvironmentContent | None = None,
+    *,
+    river_cells: list[tuple[int, int]] | None = None,
+) -> dict[str, Any]:
+    active_content = content or load_environment_content()
+    return _environment_profile_for_coordinates(
+        coordinates,
+        district,
+        location_type,
+        river_cells if river_cells is not None else _river_cells(rivers),
+        active_content,
+    )
+
+
+def _environment_profile_for_coordinates(
+    coordinates: Any,
+    district: dict[str, Any],
+    location_type: str,
+    river_cells: list[tuple[int, int]],
+    content: EnvironmentContent,
+) -> dict[str, Any]:
+    district_environment = district.get("environment")
+    if not isinstance(district_environment, dict):
+        raise ValueError(
+            f"District {district.get('id')!r} has no environment profile."
+        )
+    base = dict(district_environment)
+    normalized_type = location_type.casefold()
+    modifier = content.location_type_modifiers.get(normalized_type)
+    if modifier is not None:
+        for stat in ENVIRONMENT_STATS:
+            base[stat] += getattr(modifier, stat)
+
+    coordinate = coordinates if isinstance(coordinates, dict) else {}
+    x, y = coordinate.get("x"), coordinate.get("y")
+    distance = None
+    if isinstance(x, int) and isinstance(y, int) and river_cells:
+        distance = min(
+            abs(x - cell_x) + abs(y - cell_y)
+            for cell_x, cell_y in river_cells
+        )
+        for override in content.river_distance_overrides:
+            if distance <= override.maximum_distance_cells:
+                base["water_access"] += override.water_access_delta
+                is_built_over = normalized_type in _BUILT_OVER_LOCATION_TYPES
+                if modifier is not None and modifier.soil < 0.0:
+                    is_built_over = True
+                if not is_built_over:
+                    base["soil"] += override.soil_delta
+                break
+
+    return {
+        **EnvironmentProfile.model_validate({
+            stat: max(0.0, min(1.0, base[stat]))
+            for stat in ENVIRONMENT_STATS
+        }).model_dump(),
+        "riverDistance": distance,
+    }
+
+
 def apply_environment_profiles(
     districts: list[dict[str, Any]],
     locations: list[dict[str, Any]],
@@ -99,32 +164,11 @@ def apply_environment_profiles(
         district = district_by_id.get(str(location.get("district", "")))
         if district is None:
             continue
-        base = dict(district["environment"])
-        location_type = str(location.get("type", "")).casefold()
-        modifier = active_content.location_type_modifiers.get(location_type)
-        if modifier is not None:
-            for stat in ENVIRONMENT_STATS:
-                base[stat] += getattr(modifier, stat)
-
-        coordinate = location.get("coordinates", {})
-        x, y = coordinate.get("x"), coordinate.get("y")
-        distance = None
-        if isinstance(x, int) and isinstance(y, int) and cells:
-            distance = min(abs(x - cell_x) + abs(y - cell_y) for cell_x, cell_y in cells)
-            for override in active_content.river_distance_overrides:
-                if distance <= override.maximum_distance_cells:
-                    base["water_access"] += override.water_access_delta
-                    is_built_over = location_type in _BUILT_OVER_LOCATION_TYPES
-                    if modifier is not None and modifier.soil < 0.0:
-                        is_built_over = True
-                    if not is_built_over:
-                        base["soil"] += override.soil_delta
-                    break
-
-        location["environment"] = {
-            **EnvironmentProfile.model_validate({
-                stat: max(0.0, min(1.0, base[stat]))
-                for stat in ENVIRONMENT_STATS
-            }).model_dump(),
-            "riverDistance": distance,
-        }
+        location["environment"] = environment_profile_for_coordinates(
+            location.get("coordinates", {}),
+            district,
+            str(location.get("type", "")),
+            rivers,
+            active_content,
+            river_cells=cells,
+        )

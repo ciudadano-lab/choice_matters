@@ -529,6 +529,13 @@ def _stable_hash(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()[:12]
 
 
+def stable_founded_site_id(seed: int, x: int, y: int) -> str:
+    digest = hashlib.sha256(
+        f"{seed}:player-founded-site:{x},{y}".encode("utf-8")
+    ).hexdigest()
+    return f"founded_site_{digest[:20]}"
+
+
 def _stable_int(value: str, minimum: int = 0, maximum: int = 100) -> int:
     digest = hashlib.sha256(value.encode("utf-8")).hexdigest()
     base = int(digest[:16], 16)
@@ -575,7 +582,11 @@ def _build_world_layers(
     known_locations = [
         copy.deepcopy(location)
         for location in locations
-        if location.get("discovered", False) and location.get("locationKind") != "discoverable"
+        if (
+            location.get("discovered", False)
+            and location.get("locationKind") != "discoverable"
+            and not location.get("playerFounded", False)
+        )
     ]
     prior_players = (
         prior_known_world.get("players", {})
@@ -2170,6 +2181,16 @@ class WorldState:
                 _coerce_list(raw.get("proposedDiscoveries"), [])
             ),
         )
+        location_ids = {
+            str(location.get("id"))
+            for location in state.locations
+            if isinstance(location, dict) and location.get("id") is not None
+        }
+        for settlement in state.settlements:
+            if isinstance(settlement, dict):
+                settlement["location_missing"] = (
+                    settlement.get("location_id") not in location_ids
+                )
         sync_settlement_locations(state)
         state.playerKnownWorld.setdefault("factions", [])
         state.playerKnownWorld.setdefault("settlements", [])

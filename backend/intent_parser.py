@@ -13,7 +13,7 @@ if str(BACKEND_DIR) not in sys.path:
 from game_data import TACTICAL_ACTION_TYPES
 from animals_content import load_animals_content
 from crops_content import load_crops_content
-from location_lookup import resolve_location_id
+from location_lookup import resolve_cell_target, resolve_location_id
 from simulation_engine import StructuredAction
 from world_state import WorldState
 
@@ -179,6 +179,12 @@ class IntentParser:
                     world_state,
                     config["default_target"],
                 )
+            elif action_type == "establish_settlement":
+                target = self._extract_settlement_target(
+                    clause,
+                    world_state,
+                    config["default_target"],
+                )
             elif action_type == "send_mission":
                 target = self._extract_target_player(clause) or config["default_target"]
             else:
@@ -225,7 +231,11 @@ class IntentParser:
                 )
                 parameters["target"] = target
 
-            if config["needs_location"] and not self._has_location(world_state, target):
+            if (
+                config["needs_location"]
+                and action_type != "establish_settlement"
+                and not self._has_location(world_state, target)
+            ):
                 # Rather than hard-failing the whole command, fall back to
                 # the default target so an unrecognized location phrase
                 # doesn't silently drop the action.
@@ -335,6 +345,41 @@ class IntentParser:
         if match:
             return match.group(1).strip().lower().replace(" ", "_")
         return default
+
+    def _extract_settlement_target(
+        self,
+        text: str,
+        world_state: dict[str, Any],
+        default: str,
+    ) -> str:
+        target_match = re.search(
+            r"\b(?:at|on)\s+(.+?)\s*[.!?]*$",
+            text,
+            re.IGNORECASE,
+        )
+        if target_match is None:
+            target_match = re.search(
+                r"(cell\s+[+-]?\d+\s+[+-]?\d+|"
+                r"[+-]?\d+\s*,\s*[+-]?\d+|"
+                r"\d+\s+cells?\s+(?:north|south|east|west)\s+of\s+.+?)\s*[.!?]*$",
+                text,
+                re.IGNORECASE,
+            )
+        if target_match is None:
+            return default
+
+        target = target_match.group(1).strip()
+        target = target.strip().rstrip(".!?").strip()
+        if target.casefold().startswith("the "):
+            target_without_article = target[4:].strip()
+            if resolve_location_id(world_state, target) is None:
+                target = target_without_article
+        location_id = resolve_location_id(world_state, target)
+        if location_id is not None:
+            return location_id
+        if resolve_cell_target(world_state, target) is not None:
+            return target
+        return target or default
 
     def _mentions_player_two(self, text: str) -> bool:
         return "player 2" in text.lower() or "player2" in text.lower()

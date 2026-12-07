@@ -21,13 +21,14 @@ from calendar_data import update_calendar_fields
 from economy import apply_action_yield, cap_resource_stores, get_health_recovery_config
 from crops_content import load_crops_content
 from farm_system import crop_fit, farm_quality, resolve_farm_size, stable_farm_id
+from environment_profiles import environment_profile_for_coordinates
 from probability_config import (
     DEFAULT_PLAN_QUALITY,
     PLAN_TIER_SHIFT,
     ZERO_CHANCE,
     clamp_player_stat,
 )
-from location_lookup import resolve_location_id
+from location_lookup import resolve_cell_target, resolve_location_id
 from plan_features import PlanFeatures
 from probability_engine import (
     ChainResult,
@@ -42,14 +43,101 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from world_state import (
+    GRID_SIZE,
     materialize_poi,
     settlement_tier,
+    stable_founded_site_id,
     sync_settlement_locations,
 )
 from settlement_tick import SettlementTick
+from information_layer import InformationLayer
+from road_network import attach_location
 
 _ACTION_REGISTRY = get_live_actions()
 _REGISTRY_ONLY_ACTIONS = frozenset({"fortify", "craft_repair", "signal"})
+
+
+def _location_cell(location: dict[str, Any]) -> tuple[int, int] | None:
+    coordinates = location.get("coordinates")
+    if not isinstance(coordinates, dict):
+        return None
+    x, y = coordinates.get("x"), coordinates.get("y")
+    if type(x) is not int or type(y) is not int:
+        return None
+    return x, y
+
+
+def _districts_for_cell(
+    layout: Any,
+    cell: tuple[int, int],
+) -> list[dict[str, Any]]:
+    if not isinstance(layout, dict):
+        return []
+    districts = layout.get("districts", [])
+    if not isinstance(districts, list):
+        return []
+    x, y = cell
+    matches = []
+    for district in districts:
+        if not isinstance(district, dict):
+            continue
+        area = district.get("area")
+        if not isinstance(area, dict):
+            continue
+        area_x, area_y = area.get("x"), area.get("y")
+        width, height = area.get("width"), area.get("height")
+        if not all(type(value) is int for value in (area_x, area_y, width, height)):
+            continue
+        if width > 0 and height > 0 and (
+            area_x <= x < area_x + width
+            and area_y <= y < area_y + height
+        ):
+            matches.append(district)
+    return matches
+
+
+def _world_river_cells(state: dict[str, Any]) -> set[tuple[int, int]]:
+    cells: set[tuple[int, int]] = set()
+
+    def add_cell(value: Any) -> None:
+        if (
+            isinstance(value, (list, tuple))
+            and len(value) == 2
+            and type(value[0]) is int
+            and type(value[1]) is int
+        ):
+            cells.add((value[0], value[1]))
+
+    def add_feature(feature: Any) -> None:
+        if not isinstance(feature, dict) or feature.get("type") != "river":
+            return
+        raw_cells = feature.get("cells", [])
+        if isinstance(raw_cells, list):
+            for value in raw_cells:
+                add_cell(value)
+        raw_path = feature.get("path", [])
+        if isinstance(raw_path, list):
+            for point in raw_path:
+                if isinstance(point, dict):
+                    add_cell((point.get("x"), point.get("y")))
+                else:
+                    add_cell(point)
+
+    for feature in state.get("geography", []):
+        add_feature(feature)
+    layout = state.get("cityLayout")
+    if isinstance(layout, dict):
+        for feature in layout.get("geography", []):
+            add_feature(feature)
+        network = layout.get("roadNetwork")
+        if isinstance(network, dict):
+            for cell in network.get("riverCells", []):
+                add_cell(cell)
+            for path in network.get("riverPaths", []):
+                if isinstance(path, list):
+                    for cell in path:
+                        add_cell(cell)
+    return cells
 
 
 @dataclass(frozen=True)
@@ -539,18 +627,24 @@ class SimulationEngine:
         else:
             result = self._resolve_establish_settlement(state, action, rng, rules)
             if action.actionType == "establish_settlement":
-                target_location_id = resolve_location_id(state, action.target) or action.target
-                granted_state = SettlementTick(
-                    seed=self.seed,
-                    rules=rules,
-                ).apply_foundation_grant(
-                    state,
-                    settlement_id=action.actionId,
-                    location_id=target_location_id,
-                    action_id=action.actionId,
+                target_location_id = result.get(
+                    "settlementLocationId",
+                    resolve_location_id(state, action.target) or action.target,
                 )
-                state.clear()
-                state.update(granted_state)
+                if result.get("_applyFoundationGrantAfterCosts") is True:
+                    result["_foundationGrantLocationId"] = target_location_id
+                else:
+                    granted_state = SettlementTick(
+                        seed=self.seed,
+                        rules=rules,
+                    ).apply_foundation_grant(
+                        state,
+                        settlement_id=action.actionId,
+                        location_id=target_location_id,
+                        action_id=action.actionId,
+                    )
+                    state.clear()
+                    state.update(granted_state)
 
         definition = _ACTION_REGISTRY.get(action.actionType)
         if definition is not None and result.get("worldEventsTriggered"):
@@ -603,6 +697,18 @@ class SimulationEngine:
             state["resources"],
             len(state["players"]),
         )
+        if result.get("_applyFoundationGrantAfterCosts") is True:
+            granted_state = SettlementTick(
+                seed=self.seed,
+                rules=rules,
+            ).apply_foundation_grant(
+                state,
+                settlement_id=action.actionId,
+                location_id=result["_foundationGrantLocationId"],
+                action_id=action.actionId,
+            )
+            state.clear()
+            state.update(granted_state)
         state["activeEvents"] = state.get("activeEvents", []) + result["worldEventsTriggered"]
         state["discoveredInformation"] = state.get("discoveredInformation", []) + result["informationDiscovered"]
         state["relationships"] = state.get("relationships", []) + result["factionRelationshipChanges"]
@@ -917,6 +1023,14 @@ class SimulationEngine:
         action: StructuredAction,
         rules: Literal["legacy", "current"] = "current",
     ) -> str | None:
+        if (
+            action.actionType == "establish_settlement"
+            and rules == "current"
+            and resolve_location_id(state, action.target) is None
+        ):
+            cell_validation = self._validate_free_cell_founding(state, action)
+            if cell_validation is not None:
+                return cell_validation
         if action.actionType == "establish_farm":
             return self._validate_farm_planting(state, action, rules)
         if action.actionType in {"establish_herd", "hunt", "slaughter"}:
@@ -950,6 +1064,120 @@ class SimulationEngine:
             if isinstance(name, str) and name.casefold() == entity_name.casefold():
                 return None
         return f"Player {owner} has no known {entity_type} named {entity_name}."
+
+    def _validate_free_cell_founding(
+        self,
+        state: dict[str, Any],
+        action: StructuredAction,
+    ) -> str | None:
+        cell = resolve_cell_target(state, action.target)
+        if cell is None:
+            return (
+                "Could not resolve a free-cell target; specify grid coordinates "
+                "or an offset from a known location."
+            )
+        x, y = cell
+        layout = state.get("cityLayout")
+        grid_size = (
+            layout.get("gridSize", GRID_SIZE)
+            if isinstance(layout, dict)
+            else GRID_SIZE
+        )
+        if not isinstance(grid_size, int) or isinstance(grid_size, bool) or grid_size < 1:
+            grid_size = GRID_SIZE
+        if not (0 <= x < grid_size and 0 <= y < grid_size):
+            return f"Cell ({x},{y}) is outside the {grid_size}x{grid_size} map."
+
+        river_cells = _world_river_cells(state)
+        if cell in river_cells:
+            return f"Cell ({x},{y}) is a river cell and cannot host a settlement."
+
+        world_seed = state.get("seed", self.seed)
+        if not isinstance(world_seed, int) or isinstance(world_seed, bool):
+            world_seed = self.seed
+        founded_site_id = stable_founded_site_id(world_seed, x, y)
+
+        locations = state.get("locations", [])
+        if not isinstance(locations, list):
+            return "The world location records are invalid; cannot found a settlement."
+        locations_at_cell = [
+            location
+            for location in locations
+            if isinstance(location, dict)
+            and _location_cell(location) == cell
+        ]
+        if any(
+            location.get("playerFounded") is True
+            or location.get("type") == "founded_site"
+            for location in locations_at_cell
+        ):
+            return f"Cell ({x},{y}) already hosts a founded site."
+
+        location_ids_at_cell = {
+            str(location.get("id"))
+            for location in locations_at_cell
+            if location.get("id") is not None
+        }
+        settlements = state.get("settlements", [])
+        if not isinstance(settlements, list):
+            return "The world settlement records are invalid; cannot found a settlement."
+        for settlement in settlements:
+            if not isinstance(settlement, dict):
+                continue
+            if (
+                _location_cell(settlement) == cell
+                or str(
+                    settlement.get(
+                        "location_id",
+                        settlement.get("location", ""),
+                    )
+                )
+                in location_ids_at_cell
+                or settlement.get("location_id", settlement.get("location"))
+                == founded_site_id
+            ):
+                return f"Cell ({x},{y}) already hosts a settlement."
+
+        if locations_at_cell:
+            return f"Cell ({x},{y}) is already occupied by a location."
+
+        if any(
+            location.get("id") == founded_site_id
+            for location in locations
+            if isinstance(location, dict)
+        ):
+            return f"Cell ({x},{y}) already has a founded-site identity."
+
+        district_matches = _districts_for_cell(layout, cell)
+        if len(district_matches) != 1:
+            return (
+                f"Cell ({x},{y}) does not belong to exactly one district; "
+                "cannot found a settlement there."
+            )
+        district = district_matches[0]
+        if (
+            not isinstance(district.get("id"), str)
+            or not district["id"].strip()
+            or not isinstance(district.get("environment"), dict)
+        ):
+            return f"Cell ({x},{y}) has no usable district environment."
+
+        founding = load_world_content().settlements.defaults.free_cell_founding
+        resources = state.get("resources")
+        if not isinstance(resources, dict):
+            resources = {}
+        for resource, cost in founding.cost.model_dump().items():
+            available = resources.get(resource, 0)
+            if (
+                not isinstance(available, int)
+                or isinstance(available, bool)
+                or available < cost
+            ):
+                return (
+                    f"Insufficient {resource} to found a settlement on open land "
+                    f"(need {cost}, have {available})."
+                )
+        return None
 
     def _validate_farm_planting(
         self,
@@ -1789,9 +2017,13 @@ class SimulationEngine:
         rng: int,
         rules: Literal["legacy", "current"],
     ) -> dict[str, Any]:
+        resolved_location_id = resolve_location_id(state, action.target)
+        if rules == "current" and resolved_location_id is None:
+            return self._resolve_free_cell_settlement(state, action, rng)
+
         location = self._get_location(state, action.target)
         target_name = (location or {}).get("name", action.target)
-        target_location_id = resolve_location_id(state, action.target) or action.target
+        target_location_id = resolved_location_id or action.target
         settlement_name = f"{target_name} Settlement"
         settlements = state.setdefault("settlements", [])
         if not isinstance(settlements, list):
@@ -1850,6 +2082,227 @@ class SimulationEngine:
             "worldEventsTriggered": [{"type": "settlement", "seed": rng}],
         }
 
+    def _resolve_free_cell_settlement(
+        self,
+        state: dict[str, Any],
+        action: StructuredAction,
+        rng: int,
+    ) -> dict[str, Any]:
+        cell = resolve_cell_target(state, action.target)
+        if cell is None:
+            raise ValueError("Validated free-cell settlement lost its target cell.")
+        x, y = cell
+        layout = state.get("cityLayout")
+        districts = _districts_for_cell(layout, cell)
+        if len(districts) != 1:
+            raise ValueError("Validated free-cell settlement lost its district.")
+        district = districts[0]
+        founding = load_world_content().settlements.defaults.free_cell_founding
+        grid_size = (
+            layout.get("gridSize", GRID_SIZE)
+            if isinstance(layout, dict)
+            else GRID_SIZE
+        )
+        if not isinstance(grid_size, int) or isinstance(grid_size, bool) or grid_size < 1:
+            grid_size = GRID_SIZE
+        world_seed = state.get("seed", self.seed)
+        if not isinstance(world_seed, int) or isinstance(world_seed, bool):
+            world_seed = self.seed
+        location_id = stable_founded_site_id(world_seed, x, y)
+        coordinates = {"x": x, "y": y}
+        rivers = [
+            feature
+            for feature in state.get("geography", [])
+            if isinstance(feature, dict) and feature.get("type") == "river"
+        ]
+        location = {
+            "id": location_id,
+            "name": f"Founded Site {x},{y}",
+            "type": "founded_site",
+            "category": "Player-founded",
+            "district": str(district["id"]),
+            "coordinates": coordinates,
+            "discovered": True,
+            "locationKind": "player_founded",
+            "playerFounded": True,
+            "founderId": action.actor,
+            "isSettled": False,
+            "settlementId": None,
+            "actualState": {"status": "secure"},
+            "visibleState": {"status": "secure"},
+            "zombiePopulation": 0,
+            "resources": {},
+            "resourcesMax": {},
+            "securityLevel": 1,
+            "dangerLevel": 1,
+            "connections": [],
+            "environment": environment_profile_for_coordinates(
+                coordinates,
+                district,
+                "founded_site",
+                rivers,
+            ),
+        }
+
+        locations = state.get("locations")
+        if not isinstance(locations, list):
+            raise ValueError("World locations must be a list to found a settlement.")
+        road_connected, road_failure = self._attach_founded_site_to_roads(
+            state,
+            location,
+            locations,
+            grid_size,
+        )
+        locations.append(location)
+
+        defaults = load_world_content().settlements.defaults
+        group_range = (
+            founding.maximum_starting_group
+            - founding.minimum_starting_group
+            + 1
+        )
+        population = founding.minimum_starting_group + rng % group_range
+        day = int(state.get("currentDay", 1))
+        settlement = {
+            "id": action.actionId,
+            "name": f"{district.get('name', 'Open Land')} Settlement",
+            "location": location_id,
+            "location_id": location_id,
+            "coordinates": copy.deepcopy(coordinates),
+            "population": population,
+            "tier": settlement_tier(population, load_world_content().settlements),
+            "foundedDay": day,
+            "founded_day": day,
+            "founderId": action.actor,
+            "faction_id": "faction_survivors",
+            "leader_npc_id": None,
+            "morale": defaults.morale,
+            "unrest": defaults.unrest,
+            "defense": defaults.defense,
+            "stores": copy.deepcopy(defaults.stores),
+            "status": defaults.status,
+        }
+        state.setdefault("settlements", []).append(settlement)
+        sync_settlement_locations(state)
+        information_layer = InformationLayer()
+        information_layer.discover_location(
+            state,
+            player_id=action.actor,
+            location_id=location_id,
+            level="known",
+        )
+        information_layer.discover_settlement(
+            state,
+            player_id=action.actor,
+            settlement_id=action.actionId,
+            level="known",
+        )
+
+        cost = founding.cost.model_dump()
+        road_message = (
+            "Road access was attached."
+            if road_connected
+            else f"Road access could not be attached: {road_failure}"
+        )
+        return {
+            "timeConsumed": action.timeCost,
+            "resourceChanges": {
+                resource: -amount for resource, amount in cost.items()
+            },
+            "playerStatusChanges": [{"playerId": action.actor, "stress": -1}],
+            "locationChanges": [{
+                "locationId": location_id,
+                "state": "settled",
+            }],
+            "encounterProbability": 0.0,
+            "factionRelationshipChanges": [{
+                "factionId": "faction_survivors",
+                "delta": 2,
+            }],
+            "informationDiscovered": [{
+                "id": f"settlement_{action.actionId}",
+                "content": (
+                    f"{settlement['name']} was founded at cell ({x},{y}). "
+                    f"{road_message}"
+                ),
+            }],
+            "worldEventsTriggered": [{
+                "type": "settlement",
+                "seed": rng,
+                "locationId": location_id,
+                "coordinates": coordinates,
+                "cost": cost,
+                "roadConnected": road_connected,
+                "roadFailureReason": road_failure,
+            }],
+            "settlementLocationId": location_id,
+            "_applyFoundationGrantAfterCosts": True,
+        }
+
+    def _attach_founded_site_to_roads(
+        self,
+        state: dict[str, Any],
+        location: dict[str, Any],
+        locations: list[dict[str, Any]],
+        grid_size: int,
+    ) -> tuple[bool, str | None]:
+        layout = state.get("cityLayout")
+        network = layout.get("roadNetwork") if isinstance(layout, dict) else None
+        if not isinstance(network, dict):
+            return False, "No existing road network is available for attachment."
+
+        network_copy = copy.deepcopy(network)
+        locations_copy = copy.deepcopy(locations)
+        location_copy = copy.deepcopy(location)
+        river_paths = [
+            [
+                (cell[0], cell[1])
+                for cell in path
+                if (
+                    isinstance(cell, (list, tuple))
+                    and len(cell) == 2
+                    and type(cell[0]) is int
+                    and type(cell[1]) is int
+                )
+            ]
+            for path in network_copy.get("riverPaths", [])
+            if isinstance(path, list)
+        ]
+        try:
+            attach_location(
+                network_copy,
+                location_copy,
+                locations_copy,
+                state.get("seed", self.seed),
+                grid_size,
+                river_cells=_world_river_cells(state),
+                river_crossing_cost=float(
+                    network_copy.get("riverCrossingCost", 0.0)
+                ),
+                river_paths=river_paths,
+            )
+        except ValueError as exc:
+            return False, str(exc)
+
+        location_id = location.get("id")
+        if location_id not in network_copy.get("access", {}):
+            return False, "The road network did not create an access gate."
+
+        layout["roadNetwork"] = network_copy
+        copied_connections = {
+            item.get("id"): item.get("connections", [])
+            for item in locations_copy
+            if isinstance(item, dict)
+        }
+        for existing in locations:
+            if (
+                isinstance(existing, dict)
+                and existing.get("id") in copied_connections
+            ):
+                existing["connections"] = copied_connections[existing["id"]]
+        location["connections"] = location_copy.get("connections", [])
+        return True, None
+
     def _resolve_registry_action(
         self,
         state: dict[str, Any],
@@ -1885,6 +2338,12 @@ class SimulationEngine:
         result["timeConsumed"] = action.timeCost
         for effect in definition.effects:
             if effect.rules not in {"all", rules}:
+                continue
+            if (
+                action.actionType == "establish_settlement"
+                and result.get("_applyFoundationGrantAfterCosts") is True
+                and effect.type == "change_resource"
+            ):
                 continue
             handler_name = EFFECT_HANDLER_NAMES[effect.type]
             handler = getattr(self, handler_name)

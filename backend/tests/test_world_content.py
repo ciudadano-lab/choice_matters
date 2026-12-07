@@ -304,3 +304,32 @@ def test_settlement_normalizer_keeps_legacy_aliases_and_derives_tier():
     assert normalized["tier"] == 2
     assert normalized["founderId"] == "player_1"
     assert normalized["founded_day"] == normalized["foundedDay"] == 3
+
+
+def test_world_normalization_marks_settlements_with_missing_locations():
+    world = generate_initial_world_state([], 137, rules="current")
+    raw = world.to_dict()
+    orphan = raw["settlements"][0]
+    orphan_location_id = orphan["location_id"]
+    orphan_coordinates = copy.deepcopy(orphan["coordinates"])
+    raw["locations"] = [
+        location
+        for location in raw["locations"]
+        if location["id"] != orphan_location_id
+    ]
+
+    normalized = WorldState.from_dict(raw)
+
+    normalized_orphan = next(
+        item for item in normalized.settlements if item["id"] == orphan["id"]
+    )
+    valid_settlement = next(
+        item
+        for item in normalized.settlements
+        if item["id"] != normalized_orphan["id"]
+    )
+    assert normalized_orphan["location_missing"] is True
+    assert normalized_orphan["location_id"] == orphan_location_id
+    assert normalized_orphan["location"] == orphan_location_id
+    assert normalized_orphan["coordinates"] == orphan_coordinates
+    assert valid_settlement["location_missing"] is False

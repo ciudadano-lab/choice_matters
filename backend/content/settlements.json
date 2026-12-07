@@ -26,6 +26,15 @@
       "water": 6,
       "building_materials": 1
     },
+    "free_cell_founding": {
+      "cost": {
+        "food": 2,
+        "water": 1,
+        "building_materials": 1
+      },
+      "minimum_starting_group": 3,
+      "maximum_starting_group": 10
+    },
     "starting_assets": {
       "food_stores": 80,
       "farms_per_settlement": 2,
