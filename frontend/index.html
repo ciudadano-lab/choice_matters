@@ -1109,6 +1109,64 @@ function buildRiverLayer(NS, svg, geography, gridSize, cellSize){
   return layer;
 }
 
+
+// ---- Location sprite and label tuning (map units; labels scale with zoom) ----
+const LOCATION_SPRITE_SCALE = 0.66;   // sprite size as a fraction of one grid cell (was 0.8)
+const LOCATION_LABEL_FONT = 1.3;      // label font size in map units before zoom (was 2.4)
+const LOCATION_LABEL_WRAP = 16;       // wrap location names longer than this many characters
+
+function wrapLabelLines(text, maxChars){
+  const words = String(text || "").split(/\s+/).filter(Boolean);
+  const lines = [];
+  let current = "";
+  words.forEach(word => {
+    if(current && (current + " " + word).length > maxChars){ lines.push(current); current = word; }
+    else current = current ? current + " " + word : word;
+  });
+  if(current) lines.push(current);
+  return lines.length ? lines : [""];
+}
+
+function appendLocationLabel(NS, parent, cx, spriteTopY, zoomFactor, name, settlementName){
+  const font = LOCATION_LABEL_FONT * zoomFactor;
+  const lines = wrapLabelLines(name, LOCATION_LABEL_WRAP).map(text => ({ text, sub: false }));
+  if(settlementName) lines.push({ text: `(${settlementName})`, sub: true });
+  const lineH = font * 1.3;
+  const charW = font * 0.62;
+  const padX = font * 0.55, padY = font * 0.3;
+  const widest = Math.max(...lines.map(l => l.text.length)) * charW + (settlementName ? font * 1.1 : 0);
+  const bgW = widest + padX * 2;
+  const bgH = lines.length * lineH + padY * 2;
+  const bottom = spriteTopY - font * 0.25;
+  const top = bottom - bgH;
+  const bg = document.createElementNS(NS, "rect");
+  bg.setAttribute("x", cx - bgW / 2); bg.setAttribute("y", top);
+  bg.setAttribute("width", bgW); bg.setAttribute("height", bgH);
+  bg.setAttribute("rx", font * 0.35); bg.setAttribute("fill", "rgba(10,7,6,0.68)");
+  parent.appendChild(bg);
+  lines.forEach((line, i) => {
+    const t = document.createElementNS(NS, "text");
+    const textW = line.text.length * charW;
+    const shift = line.sub ? font * 0.55 : 0;         // leave room for the house glyph
+    t.setAttribute("x", cx + shift);
+    t.setAttribute("y", top + padY + lineH * (i + 0.82));
+    t.setAttribute("text-anchor", "middle");
+    t.setAttribute("class", "map-node-label");
+    t.setAttribute("style", `font-size:${font.toFixed(3)}px` + (line.sub ? ";fill:#e8c26a" : ""));
+    t.textContent = line.text;
+    parent.appendChild(t);
+    if(line.sub){                                      // small house glyph before "(Settlement)"
+      const hx = cx + shift - textW / 2 - font * 0.55;
+      const hy = top + padY + lineH * (i + 0.82);
+      const house = document.createElementNS(NS, "path");
+      const w = font * 0.8, hgt = font * 0.75;
+      house.setAttribute("d", `M ${hx - w / 2} ${hy} L ${hx - w / 2} ${hy - hgt * 0.55} L ${hx} ${hy - hgt} L ${hx + w / 2} ${hy - hgt * 0.55} L ${hx + w / 2} ${hy} Z`);
+      house.setAttribute("fill", "#e8c26a");
+      parent.appendChild(house);
+    }
+  });
+}
+
 function renderMap(){
   if(!environmentAssetsLoaded) return;
   const places = document.getElementById("mapPlaces");
@@ -1371,7 +1429,7 @@ function renderMap(){
         });
         const discoveredLocations = positioned.filter(p => p.loc.discovered && inRevealedArea(p));
         discoveredLocations.forEach(p => {
-          const spriteSize = cellSize * 0.8;
+          const spriteSize = cellSize * LOCATION_SPRITE_SCALE;
           const bottomY = p.gateY - roadHalfWidth;
           const labelWidth = Math.min(28, p.loc.name.length * 1.6);
           const labelHeight = 4;
@@ -1431,17 +1489,22 @@ function renderMap(){
       const riverLayer = buildRiverLayer(NS, svg, geography, gridSize, cellSize);
       if(riverLayer) worldRevealLayer.appendChild(riverLayer);
       worldRevealLayer.appendChild(fullMapRoadLayer);
+      const settlementByLocationId = {};
+      (world.settlements || []).forEach(s => {
+        const lid = s.location_id ?? s.locationId ?? s.location;
+        if(lid) settlementByLocationId[lid] = s;
+      });
       const discoveredBuildingLayer = document.createElementNS(NS, "g");
       discoveredBuildingLayer.setAttribute("id", "map-discovered-buildings");
       positioned.filter(p => p.loc.discovered).forEach(p => {
-        const spriteSize = cellSize * 0.8;
+        const spriteSize = cellSize * LOCATION_SPRITE_SCALE;
         const bottomY = p.gateY - roadHalfWidth;
         const spriteX = p.x - spriteSize / 2;
         const spriteY = bottomY - spriteSize;
         const building = document.createElementNS(NS, "g");
         const title = document.createElementNS(NS, "title");
         const districtName = (world.cityLayout?.districts || []).find(d => d.id === p.loc.district)?.name || p.loc.district;
-        title.textContent = `${p.loc.name} (${districtName})\nDanger: ${p.loc.dangerLevel}/4 · Security: ${p.loc.securityLevel}/3\nFaction: ${p.loc.controllingFaction || "None"}`;
+        title.textContent = `${p.loc.name} (${districtName})${settlementByLocationId[p.loc.id] ? "\nSettlement: " + (settlementByLocationId[p.loc.id].name || "") + " · Population " + (settlementByLocationId[p.loc.id].population || 0) + " · Tier " + settlementTier(Number(settlementByLocationId[p.loc.id].population || 0), settlementByLocationId[p.loc.id].tier) : ""}\nDanger: ${p.loc.dangerLevel}/4 · Security: ${p.loc.securityLevel}/3\nFaction: ${p.loc.controllingFaction || "None"}`;
         building.appendChild(title);
 
         const iconFile = findIconFile(p.loc.name, locationIconLookup);
@@ -1462,26 +1525,8 @@ function renderMap(){
           addBuildingPlaceholder(building, spriteX, spriteY, spriteSize, NS);
         }
 
-        const labelFontSize = 2.4 * zoomFactor;
-        const bgWidth = Math.min(28, p.loc.name.length * 1.6) * zoomFactor;
-        const bgHeight = 4 * zoomFactor;
-        const labelY = spriteY - 1.2 * zoomFactor;
-        const labelBg = document.createElementNS(NS, "rect");
-        labelBg.setAttribute("x", p.x - bgWidth / 2);
-        labelBg.setAttribute("y", labelY - bgHeight * 0.82);
-        labelBg.setAttribute("width", bgWidth);
-        labelBg.setAttribute("height", bgHeight);
-        labelBg.setAttribute("fill", "rgba(10,7,6,0.65)");
-        labelBg.setAttribute("rx", 0.5 * zoomFactor);
-        building.appendChild(labelBg);
-        const label = document.createElementNS(NS, "text");
-        label.setAttribute("x", p.x);
-        label.setAttribute("y", labelY);
-        label.setAttribute("text-anchor", "middle");
-        label.setAttribute("class", "map-node-label");
-        label.setAttribute("style", `font-size:${labelFontSize.toFixed(3)}px`);
-        label.textContent = p.loc.name;
-        building.appendChild(label);
+        const settled = settlementByLocationId[p.loc.id];
+        appendLocationLabel(NS, building, p.x, spriteY, zoomFactor, p.loc.name, settled ? (settled.name || "Settlement") : "");
         discoveredBuildingLayer.appendChild(building);
       });
       worldRevealLayer.appendChild(discoveredBuildingLayer);
@@ -1534,36 +1579,6 @@ function renderMap(){
 
       svg.appendChild(worldRevealLayer);
 
-      (world.settlements || []).forEach(settlement => {
-        const coordinates = settlement.coordinates || {};
-        const x = Number(coordinates.x) * cellSize + cellSize / 2;
-        const y = (gridSize - 1 - Number(coordinates.y)) * cellSize + cellSize / 2;
-        if(!Number.isFinite(x) || !Number.isFinite(y)) return;
-
-        const tier = settlementTier(Number(settlement.population || 0), settlement.tier);
-        const size = 4.5 + tier * 0.45;
-        const marker = document.createElementNS(NS, "circle");
-        marker.setAttribute("cx", x);
-        marker.setAttribute("cy", y);
-        marker.setAttribute("r", size * 0.58);
-        marker.setAttribute("fill", "rgba(220,170,70,0.9)");
-        marker.setAttribute("stroke", "rgba(35,22,12,0.95)");
-        marker.setAttribute("stroke-width", "0.7");
-        const markerTitle = document.createElementNS(NS, "title");
-        markerTitle.textContent = `${settlement.name || "Settlement"} · Population ${settlement.population || 0} · Tier ${tier}`;
-        marker.appendChild(markerTitle);
-        svg.appendChild(marker);
-
-        const icon = document.createElementNS(NS, "image");
-        icon.setAttribute("href", `/assets/icons/settlement_level${tier}.svg`);
-        icon.setAttribute("x", x - size / 2);
-        icon.setAttribute("y", y - size / 2);
-        icon.setAttribute("width", size);
-        icon.setAttribute("height", size);
-        icon.setAttribute("preserveAspectRatio", "xMidYMid meet");
-        icon.addEventListener("error", () => icon.remove());
-        svg.appendChild(icon);
-      }); 
     }
   }
 
