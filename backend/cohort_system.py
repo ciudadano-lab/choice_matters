@@ -267,7 +267,7 @@ def _cohort_record(
     morale: int,
     loyalty: int,
 ) -> dict[str, Any]:
-    return {
+    record = {
         "id": stable_cohort_id(
             settlement_id,
             template.name,
@@ -283,6 +283,11 @@ def _cohort_record(
         "grievances": [],
         "demands": [],
     }
+    if "role" in template.model_fields_set:
+        record["role"] = template.role
+    if "specialization" in template.model_fields_set:
+        record["specialization"] = template.specialization
+    return record
 
 
 def reconcile_settlement_cohorts(

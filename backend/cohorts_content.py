@@ -12,6 +12,7 @@ from pydantic import (
     StrictInt,
     ValidationError,
     field_validator,
+    model_validator,
 )
 
 
@@ -40,6 +41,9 @@ class CohortDefaults(CohortContentModel):
 class CohortTemplate(CohortContentModel):
     id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
     name: str = Field(min_length=1)
+    role: str = Field(default="", min_length=1)
+    specialization: str | None = None
+    description: str = ""
     tags: tuple[str, ...] = Field(min_length=1)
     weight: StrictInt = Field(gt=0)
     minimum_count: StrictInt = Field(default=0, ge=0)
@@ -52,6 +56,20 @@ class CohortTemplate(CohortContentModel):
     @classmethod
     def normalize_selectors(cls, values: tuple[str, ...]) -> tuple[str, ...]:
         return tuple(value.strip().casefold() for value in values)
+
+    @field_validator("role")
+    @classmethod
+    def normalize_role(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Cohort template role must not be empty.")
+        return normalized
+
+    @model_validator(mode="after")
+    def default_role_to_template_id(self) -> CohortTemplate:
+        if not self.role:
+            object.__setattr__(self, "role", self.id)
+        return self
 
 
 class CohortAssetPreference(CohortContentModel):
@@ -86,24 +104,63 @@ def _read_json(path: Path) -> object:
 
 
 @lru_cache(maxsize=1)
+def _world_selector_values() -> tuple[frozenset[str], frozenset[str]]:
+    from world_state import DEFAULT_LOCATION, _generate_districts, _generate_locations
+
+    location_types = {
+        str(location.get("type", "")).casefold()
+        for location in _generate_locations(0)
+        if isinstance(location, dict)
+    }
+    location_types.add(str(DEFAULT_LOCATION["type"]).casefold())
+    district_roles = {
+        str(district.get("role", "")).casefold()
+        for district in _generate_districts(0)
+        if isinstance(district, dict)
+    }
+    return frozenset(location_types), frozenset(district_roles)
+
+
+def _validate_templates(templates: tuple[CohortTemplate, ...]) -> None:
+    template_ids = [item.id for item in templates]
+    if len(set(template_ids)) != len(template_ids):
+        raise ValueError("Cohort template ids must be unique.")
+
+    normalized_names = [
+        " ".join(template.name.casefold().split())
+        for template in templates
+    ]
+    if len(set(normalized_names)) != len(normalized_names):
+        raise ValueError("Cohort template names must be unique.")
+
+    valid_location_types, valid_district_roles = _world_selector_values()
+    for template in templates:
+        unknown_location_types = sorted(
+            set(template.location_types) - valid_location_types
+        )
+        if unknown_location_types:
+            raise ValueError(
+                f"Cohort template {template.id} has unknown location types: "
+                f"{', '.join(unknown_location_types)}."
+            )
+        unknown_district_roles = sorted(
+            set(template.district_roles) - valid_district_roles
+        )
+        if unknown_district_roles:
+            raise ValueError(
+                f"Cohort template {template.id} has unknown district roles: "
+                f"{', '.join(unknown_district_roles)}."
+            )
+
+
+@lru_cache(maxsize=1)
 def load_cohorts_content() -> CohortsContent:
     load_cohort_tags_content()
     try:
         content = CohortsContent.model_validate(_read_json(CONTENT_DIR / "cohorts.json"))
     except ValidationError as exc:
         raise ValueError(f"Invalid cohorts.json: {exc}") from exc
-    template_ids = [item.id for item in content.templates]
-    if len(set(template_ids)) != len(template_ids):
-        raise ValueError("Cohort template ids must be unique.")
-    identities = [
-        (
-            " ".join(template.name.casefold().split()),
-            tuple(sorted(tag.casefold() for tag in template.tags)),
-        )
-        for template in content.templates
-    ]
-    if len(set(identities)) != len(identities):
-        raise ValueError("Cohort template names and tags must define unique identities.")
+    _validate_templates(content.templates)
     return content
 
 

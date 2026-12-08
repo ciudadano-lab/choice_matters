@@ -33,8 +33,8 @@
       "weight": 45,
       "minimum_count": 1,
       "outsider_openness": 35,
-      "location_types": ["mine"],
-      "district_roles": ["mining"]
+      "location_types": ["underground_tunnel"],
+      "district_roles": []
     },
     {
       "id": "teachers",
@@ -44,7 +44,7 @@
       "minimum_count": 1,
       "outsider_openness": 60,
       "location_types": ["school"],
-      "district_roles": ["education"]
+      "district_roles": []
     },
     {
       "id": "students",
@@ -54,7 +54,7 @@
       "minimum_count": 1,
       "outsider_openness": 60,
       "location_types": ["school"],
-      "district_roles": ["education"]
+      "district_roles": []
     },
     {
       "id": "farmers",

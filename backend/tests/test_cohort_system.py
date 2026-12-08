@@ -11,7 +11,13 @@ from cohort_system import (
     reevaluate_settlement_cohort_templates,
     stable_cohort_id,
 )
-from cohorts_content import CohortsContent, load_cohort_tags_content, load_cohorts_content
+from cohorts_content import (
+    CohortTemplate,
+    CohortsContent,
+    _validate_templates,
+    load_cohort_tags_content,
+    load_cohorts_content,
+)
 from world_state import WorldState
 
 
@@ -70,12 +76,100 @@ def test_cohort_template_rejects_out_of_range_outsider_openness():
         CohortsContent.model_validate(content)
 
 
+def test_legacy_templates_default_role_without_changing_generated_cohort_ids():
+    templates = load_cohorts_content().templates
+    assert all(template.role == template.id for template in templates)
+    assert all("role" not in template.model_fields_set for template in templates)
+    assert all(template.specialization is None for template in templates)
+    assert all(template.description == "" for template in templates)
+
+    settlement = _settlement(37)
+    cohorts = []
+    initialize_settlement_cohorts(
+        _world("underground_tunnel", "residential"),
+        settlement,
+        cohorts,
+    )
+
+    assert {
+        cohort["name"]: cohort["id"]
+        for cohort in cohorts
+    } == {
+        "General workers": "cohort_8f25444c20c4b39b7f04",
+        "Children and elders": "cohort_8ee5f1095e6a5433c6e8",
+        "Miners": "cohort_f855a9d5088bc9d4f09d",
+    }
+    assert all("role" not in cohort and "specialization" not in cohort for cohort in cohorts)
+
+
+def test_cohort_template_specialization_with_zero_minimum_needs_allocation(monkeypatch):
+    import cohort_system
+
+    content = load_cohorts_content()
+    specialized = CohortTemplate.model_validate({
+        "id": "woodworkers",
+        "name": "Woodworkers",
+        "role": "craft workers",
+        "specialization": "woodworking",
+        "description": "Build and repair wooden tools.",
+        "tags": ["crafting"],
+        "weight": 1,
+        "minimum_count": 0,
+        "outsider_openness": 50,
+    })
+    monkeypatch.setattr(
+        cohort_system,
+        "load_cohorts_content",
+        lambda: content.model_copy(update={"templates": (specialized,)}),
+    )
+
+    empty_settlement = _settlement(0)
+    empty_cohorts = []
+    initialize_settlement_cohorts(_world("school", "residential"), empty_settlement, empty_cohorts)
+    assert empty_cohorts == []
+
+    populated_settlement = _settlement(1)
+    populated_cohorts = []
+    initialize_settlement_cohorts(
+        _world("school", "residential"),
+        populated_settlement,
+        populated_cohorts,
+    )
+    assert len(populated_cohorts) == 1
+    assert populated_cohorts[0]["role"] == "craft workers"
+    assert populated_cohorts[0]["specialization"] == "woodworking"
+    assert "description" not in populated_cohorts[0]
+    assert populated_cohorts[0]["count"] == 1
+
+
+def test_cohort_template_ids_names_and_selectors_are_validated():
+    templates = load_cohorts_content().templates
+    with pytest.raises(ValueError, match="ids must be unique"):
+        _validate_templates(templates + (templates[0],))
+
+    duplicate_name = templates[1].model_copy(update={"name": templates[0].name})
+    with pytest.raises(ValueError, match="names must be unique"):
+        _validate_templates((templates[0], duplicate_name, *templates[2:]))
+
+    unknown_location = templates[0].model_copy(
+        update={"location_types": ("not_a_world_location",)}
+    )
+    with pytest.raises(ValueError, match="unknown location types"):
+        _validate_templates((unknown_location, *templates[1:]))
+
+    unknown_role = templates[0].model_copy(
+        update={"district_roles": ("not_a_world_role",)}
+    )
+    with pytest.raises(ValueError, match="unknown district roles"):
+        _validate_templates((unknown_role, *templates[1:]))
+
+
 def test_initial_cohorts_are_template_driven_deterministic_and_balanced():
     settlement_a = _settlement(37)
     settlement_b = _settlement(37)
     cohorts_a = []
     cohorts_b = []
-    world = _world("mine", "industrial")
+    world = _world("underground_tunnel", "residential")
 
     initialize_settlement_cohorts(world, settlement_a, cohorts_a)
     initialize_settlement_cohorts(world, settlement_b, cohorts_b)
@@ -105,7 +199,11 @@ def test_small_settlements_include_baseline_groups_when_population_allows():
     settlement = _settlement(2)
     cohorts = []
 
-    initialize_settlement_cohorts(_world("mine", "industrial"), settlement, cohorts)
+    initialize_settlement_cohorts(
+        _world("underground_tunnel", "residential"),
+        settlement,
+        cohorts,
+    )
 
     assert {cohort["name"] for cohort in cohorts} == {
         "General workers",
@@ -114,11 +212,11 @@ def test_small_settlements_include_baseline_groups_when_population_allows():
     assert sum(cohort["count"] for cohort in cohorts) == 2
 
 
-def test_school_cohorts_match_district_or_location_templates():
+def test_school_cohorts_match_school_location_templates():
     settlement = _settlement(50)
     cohorts = []
 
-    initialize_settlement_cohorts(_world("office", "education"), settlement, cohorts)
+    initialize_settlement_cohorts(_world("school", "residential"), settlement, cohorts)
 
     names = {cohort["name"] for cohort in cohorts}
     assert {"Teachers", "Students"}.issubset(names)
@@ -127,7 +225,7 @@ def test_school_cohorts_match_district_or_location_templates():
 def test_farm_templates_require_assets_and_unknown_tags_survive_reconciliation():
     settlement = _settlement(20)
     cohorts = []
-    world = _world("school", "education")
+    world = _world("school", "residential")
     initialize_settlement_cohorts(world, settlement, cohorts)
     assert "Farmers" not in {cohort["name"] for cohort in cohorts}
 
@@ -279,7 +377,7 @@ def test_weekly_template_reevaluation_adds_matching_cohorts_without_shrinking_do
     settlement = _settlement(10)
     world = _world(
         "school",
-        "education",
+        "residential",
         farms=[{"id": "farm_test", "location_id": "location_test"}],
     )
     cohorts = [

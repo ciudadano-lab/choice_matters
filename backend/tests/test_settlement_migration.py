@@ -390,6 +390,30 @@ def test_old_rooms_defer_cohort_creation_until_the_next_current_settlement_tick(
     assert old_legacy.cohorts == []
 
 
+def test_cohort_population_invariant_over_400_days_for_three_seeds():
+    for seed in (3, 11, 42):
+        world = _migration_world(
+            population=80,
+            food=120,
+            water=120,
+            food_economy_version=1,
+        )
+        tick = SettlementTick(seed, rules="current")
+
+        for day in range(2, 402):
+            tick.advance_days(world, 1, first_day=day)
+            for settlement in world.settlements:
+                cohort_total = sum(
+                    cohort["count"]
+                    for cohort in world.cohorts
+                    if cohort["settlement_id"] == settlement["id"]
+                )
+                assert cohort_total == settlement["population"], (
+                    f"seed {seed}, day {day}: cohort total {cohort_total} "
+                    f"did not match population {settlement['population']}"
+                )
+
+
 def test_current_migration_arrivals_join_the_largest_fitting_farm_cohort():
     world = _npc_farm_world(
         food=200,
