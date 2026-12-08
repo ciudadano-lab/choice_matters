@@ -481,6 +481,11 @@ def test_current_social_and_settlement_actions_change_registry_state():
 
     recruited = resolve("recruit")
     assert recruited["settlements"][0]["population"] == 21
+    assert sum(
+        cohort["count"]
+        for cohort in recruited["cohorts"]
+        if cohort["settlement_id"] == "town_settlement"
+    ) == 21
     assert recruited["npcs"]["npc_leader"]["loyalty"] == 51
 
     mission = resolve("send_mission")
@@ -490,6 +495,11 @@ def test_current_social_and_settlement_actions_change_registry_state():
     founded = resolve("establish_settlement", target="camp", action_id="new-camp")
     created = next(item for item in founded["settlements"] if item["id"] == "new-camp")
     assert created["morale"] == 51
+    assert sum(
+        cohort["count"]
+        for cohort in founded["cohorts"]
+        if cohort["settlement_id"] == created["id"]
+    ) == created["population"]
     assert founded["npcs"]["npc_leader"]["loyalty"] == 51
 
 
@@ -769,6 +779,11 @@ def test_current_establish_settlement_keeps_starting_population_and_grant():
     assert settlement["stores"]["water"] > 0
     assert location["isSettled"] is True
     assert location["settlementId"] == settlement["id"]
+    assert sum(
+        cohort["count"]
+        for cohort in result.updatedWorldState["cohorts"]
+        if cohort["settlement_id"] == settlement["id"]
+    ) == settlement["population"]
     assert result.resourceChanges == {"food": -2, "water": -1}
 
 
@@ -833,6 +848,7 @@ def test_legacy_establish_settlement_still_accepts_unknown_location():
     settlement = result.updatedWorldState["settlements"][0]
     assert settlement["location"] == action.target
     assert settlement["coordinates"] == {"x": 0, "y": 0}
+    assert result.updatedWorldState.get("cohorts", []) == []
 
 
 @pytest.mark.parametrize(
@@ -930,6 +946,11 @@ def test_current_free_cell_founding_creates_a_discovered_site_and_preserves_old_
     assert settlement["location_id"] == site["id"]
     assert settlement["founderId"] == "player_1"
     assert 3 <= settlement["population"] <= 10
+    assert sum(
+        cohort["count"]
+        for cohort in result.updatedWorldState["cohorts"]
+        if cohort["settlement_id"] == settlement["id"]
+    ) == settlement["population"]
     event = next(
         item
         for item in result.worldEventsTriggered

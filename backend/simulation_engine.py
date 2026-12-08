@@ -18,6 +18,7 @@ from animals_system import (
 )
 from calendar_data import calendar_for_day
 from calendar_data import update_calendar_fields
+from cohort_system import initialize_settlement_cohorts
 from economy import apply_action_yield, cap_resource_stores, get_health_recovery_config
 from crops_content import load_crops_content
 from farm_system import crop_fit, farm_quality, resolve_farm_size, stable_farm_id
@@ -2069,6 +2070,15 @@ class SimulationEngine:
                 "founderId": action.actor,
             }
             settlements.append(settlement_record)
+        if rules == "current":
+            cohorts = state.setdefault("cohorts", [])
+            if not isinstance(cohorts, list):
+                raise ValueError("World cohorts must be a list.")
+            initialize_settlement_cohorts(
+                state,
+                settlement_record,
+                cohorts,
+            )
         sync_settlement_locations(state)
 
         return {
@@ -2183,6 +2193,10 @@ class SimulationEngine:
             "status": defaults.status,
         }
         state.setdefault("settlements", []).append(settlement)
+        cohorts = state.setdefault("cohorts", [])
+        if not isinstance(cohorts, list):
+            raise ValueError("World cohorts must be a list.")
+        initialize_settlement_cohorts(state, settlement, cohorts)
         sync_settlement_locations(state)
         information_layer = InformationLayer()
         information_layer.discover_location(
@@ -2608,6 +2622,15 @@ class SimulationEngine:
                 settlement["population"],
                 settlement_content,
             )
+            if rules == "current":
+                cohorts = state.setdefault("cohorts", [])
+                if not isinstance(cohorts, list):
+                    raise ValueError("World cohorts must be a list.")
+                initialize_settlement_cohorts(
+                    state,
+                    settlement,
+                    cohorts,
+                )
 
     def _effect_change_npc_loyalty(
         self, state: dict[str, Any], action: StructuredAction, result: dict[str, Any],

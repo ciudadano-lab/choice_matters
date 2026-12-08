@@ -1,0 +1,15 @@
+{
+  "tags": [
+    {"id": "workers", "meaning": "People who contribute general labor and practical skills."},
+    {"id": "children", "meaning": "Young dependents who are not counted as adult workers."},
+    {"id": "elders", "meaning": "Older residents with experience and community knowledge."},
+    {"id": "mining", "meaning": "People whose work is connected to mining."},
+    {"id": "mechanical", "meaning": "People with mechanical knowledge or repair skills."},
+    {"id": "tunnelling", "meaning": "People with excavation and underground-work skills."},
+    {"id": "education", "meaning": "People who teach or support learning."},
+    {"id": "teaching", "meaning": "People who teach others."},
+    {"id": "students", "meaning": "People engaged in learning."},
+    {"id": "farming", "meaning": "People who cultivate crops or manage farmland."},
+    {"id": "farmers", "meaning": "People whose work is primarily agricultural."}
+  ]
+}

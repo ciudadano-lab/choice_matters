@@ -471,6 +471,7 @@ def build_client_state(state: dict, recipient_slot: int | None) -> dict:
         world,
         player_id=player_id,
     )
+    world.pop("cohorts", None)
     world_players = []
     for player in world.get("players", []):
         if recipient_slot is not None and player.get("id") == f"player_{recipient_slot}":
@@ -1119,6 +1120,8 @@ def _build_ai_narration_prompt(player_num: int, room_state: dict, action: Struct
         settlement_lines.append(
             f"- {item.get('name', item['id'])} [{item['id']}] ({'; '.join(details)})"
         )
+        if isinstance(item.get("cohortSummaryLine"), str):
+            settlement_lines.append(f"  {item['cohortSummaryLine']}")
     npc_lines = [
         f"- {item['name']} [{item['id']}] (role: {item['role']}; status: {item['status']})"
         for item in known_world["npcs"]

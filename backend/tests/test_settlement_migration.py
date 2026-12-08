@@ -1,5 +1,6 @@
 import copy
 
+from cohort_system import initialize_settlement_cohorts
 from settlement_tick import SettlementTick
 from crops_content import load_crops_content
 from world_content import SettlementTierRule, load_world_content
@@ -197,6 +198,11 @@ def test_current_settlement_without_food_assets_starves_and_shrinks():
     assert settlement["stores"]["food"] == 0
     assert settlement["population"] < 20
     assert settlement["status"] in {"starving", "collapsing", "abandoned"}
+    assert sum(
+        cohort["count"]
+        for cohort in world.cohorts
+        if cohort["settlement_id"] == settlement["id"]
+    ) == settlement["population"]
 
 
 def test_current_food_storage_caps_scale_by_tier_while_legacy_uses_old_cap():
@@ -327,6 +333,11 @@ def test_current_population_cap_and_legacy_weekly_growth_are_preserved():
         supplied=True,
     )
     assert current_world.settlements[0]["population"] == 250
+    assert sum(
+        cohort["count"]
+        for cohort in current_world.cohorts
+        if cohort["settlement_id"] == current_world.settlements[0]["id"]
+    ) == 250
 
     legacy_world = _migration_world(population=24)
     legacy_tick = SettlementTick(3)
@@ -337,6 +348,7 @@ def test_current_population_cap_and_legacy_weekly_growth_are_preserved():
         supplied=True,
     )
     assert legacy_world.settlements[0]["population"] == 25
+    assert legacy_world.cohorts == []
 
     over_cap_legacy_world = _migration_world(population=205)
     legacy_tick._apply_weekly_changes(
@@ -346,6 +358,86 @@ def test_current_population_cap_and_legacy_weekly_growth_are_preserved():
         supplied=True,
     )
     assert over_cap_legacy_world.settlements[0]["population"] == 200
+    assert over_cap_legacy_world.cohorts == []
+
+
+def test_old_rooms_defer_cohort_creation_until_the_next_current_settlement_tick():
+    current_world = _migration_world(population=20, food_economy_version=1)
+    legacy_world = _migration_world(population=20, food_economy_version=1)
+    old_current = WorldState.from_dict(current_world.to_dict())
+    old_legacy = WorldState.from_dict(legacy_world.to_dict())
+
+    assert old_current.cohorts == []
+    assert old_legacy.cohorts == []
+
+    SettlementTick(3, rules="current").advance_days(
+        old_current,
+        1,
+        first_day=2,
+    )
+    SettlementTick(3, rules="legacy").advance_days(
+        old_legacy,
+        1,
+        first_day=2,
+    )
+
+    assert old_current.cohorts
+    assert sum(
+        cohort["count"]
+        for cohort in old_current.cohorts
+        if cohort["settlement_id"] == old_current.settlements[0]["id"]
+    ) == old_current.settlements[0]["population"]
+    assert old_legacy.cohorts == []
+
+
+def test_current_migration_arrivals_join_the_largest_fitting_farm_cohort():
+    world = _npc_farm_world(
+        food=200,
+        farm_count=12,
+        population=62,
+    )
+    content = load_world_content()
+    migration = content.settlements.defaults.weekly.migration.model_copy(
+        update={"growth_rate": 10.0},
+    )
+    weekly = content.settlements.defaults.weekly.model_copy(
+        update={"migration": migration},
+    )
+    defaults = content.settlements.defaults.model_copy(update={"weekly": weekly})
+    settlements = content.settlements.model_copy(update={"defaults": defaults})
+    tick = SettlementTick(
+        42,
+        content.model_copy(update={"settlements": settlements}),
+        rules="current",
+    )
+    settlement = world.settlements[0]
+    initialize_settlement_cohorts(world, settlement, world.cohorts)
+    farmers_before = next(
+        cohort["count"]
+        for cohort in world.cohorts
+        if cohort["settlement_id"] == settlement["id"]
+        and "farmers" in cohort["tags"]
+    )
+    tick._apply_weekly_changes(
+        world,
+        settlement,
+        day=28,
+        supplied=True,
+    )
+
+    farmers = next(
+        cohort
+        for cohort in world.cohorts
+        if cohort["settlement_id"] == settlement["id"]
+        and "farmers" in cohort["tags"]
+    )
+    assert settlement["population"] > 62
+    assert farmers["count"] - farmers_before == settlement["population"] - 62
+    assert sum(
+        cohort["count"]
+        for cohort in world.cohorts
+        if cohort["settlement_id"] == settlement["id"]
+    ) == settlement["population"]
 
 
 def _npc_farm_world(

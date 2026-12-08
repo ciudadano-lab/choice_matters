@@ -29,6 +29,61 @@ def test_met_settlement_projection_includes_server_computed_tier():
     assert "population" in projected
 
 
+def test_only_well_known_settlements_receive_capped_cohort_summaries():
+    world = WorldState.from_dict({
+        "players": [{"id": "player_1"}],
+        "locations": [
+            {"id": "school", "name": "School"},
+            {"id": "mine", "name": "Mine"},
+        ],
+        "settlements": [
+            {"id": "school_settlement", "location_id": "school", "population": 30},
+            {"id": "mine_settlement", "location_id": "mine", "population": 25},
+            {"id": "unseen_settlement", "location_id": "mine", "population": 20},
+        ],
+        "cohorts": [
+            {
+                "id": f"school_cohort_{index}",
+                "settlement_id": "school_settlement",
+                "name": f"Group {index}",
+                "tags": [f"unknown_{tag}" for tag in range(8)],
+                "count": 10 - index,
+                "morale": 60,
+            }
+            for index in range(5)
+        ],
+    })
+    layer = InformationLayer()
+    layer.discover_settlement(
+        world,
+        player_id="player_1",
+        settlement_id="school_settlement",
+        level="known",
+    )
+    layer.discover_settlement(
+        world,
+        player_id="player_1",
+        settlement_id="mine_settlement",
+        level="met",
+    )
+
+    projected = layer.get_player_known_world(
+        world,
+        player_id="player_1",
+    )["settlements"]
+    by_id = {item["id"]: item for item in projected}
+
+    assert "cohortSummary" in by_id["school_settlement"]
+    assert "cohorts" not in by_id["school_settlement"]
+    assert len(by_id["school_settlement"]["cohortSummary"]["topCohorts"]) == 3
+    assert all(
+        len(cohort["tags"]) == 3
+        for cohort in by_id["school_settlement"]["cohortSummary"]["topCohorts"]
+    )
+    assert "cohortSummary" not in by_id["mine_settlement"]
+    assert "unseen_settlement" not in by_id
+
+
 def test_information_layer_reveals_only_credible_information():
     world_state = WorldState.from_dict(
         {
@@ -409,6 +464,72 @@ def test_client_state_projects_only_recipient_discoveries():
     assert visible_to_b["settlements"][0]["id"] == "hidden_settlement"
     assert "goals" not in visible_to_b["factions"][0]
     assert "resources" not in visible_to_b["factions"][0]
+
+
+def test_client_state_exposes_only_known_settlement_cohort_summaries():
+    from main import build_client_state
+
+    world = WorldState.from_dict({
+        "players": [
+            {"id": "player_1", "location": "school"},
+            {"id": "player_2", "location": "school"},
+        ],
+        "locations": [{"id": "school", "name": "School", "discovered": True}],
+        "settlements": [
+            {
+                "id": "known_settlement",
+                "location_id": "school",
+                "population": 10,
+            },
+            {
+                "id": "hidden_settlement",
+                "location_id": "school",
+                "population": 8,
+            },
+        ],
+        "cohorts": [
+            {
+                "id": "known_cohort",
+                "settlement_id": "known_settlement",
+                "name": "Farmers",
+                "tags": ["farming", "unknown_custom_tag"],
+                "count": 10,
+                "morale": 65,
+            },
+            {
+                "id": "hidden_cohort",
+                "settlement_id": "hidden_settlement",
+                "name": "Hidden group",
+                "tags": ["secret_tag"],
+                "count": 8,
+                "morale": 10,
+            },
+        ],
+    })
+    InformationLayer().discover_settlement(
+        world,
+        player_id="player_1",
+        settlement_id="known_settlement",
+        level="known",
+    )
+    room = {
+        "players": {"1": {}, "2": {}},
+        "world_state": world.to_dict(),
+    }
+
+    known_client = build_client_state(room, 1)["world_state"]
+    unknown_client = build_client_state(room, 2)["world_state"]
+    known_summary = known_client["settlements"][0]["cohortSummary"]
+
+    assert "cohorts" not in known_client
+    assert "cohorts" not in unknown_client
+    assert known_summary["topCohorts"] == [{
+        "name": "Farmers",
+        "count": 10,
+        "tags": ["farming", "unknown_custom_tag"],
+    }]
+    assert known_summary["overallMorale"] == 65
+    assert unknown_client["settlements"] == []
 
 
 def test_fresh_client_state_includes_players_faction_and_nearest_settlement():

@@ -9,6 +9,11 @@ from economy import get_yield_for_location
 from animals_content import load_animals_content
 from animals_system import herd_daily_food, recover_district_wildlife
 from calendar_data import calendar_for_day, load_calendar
+from cohort_system import (
+    initialize_settlement_cohorts,
+    migration_preferred_tags,
+    reconcile_settlement_cohorts,
+)
 from crops_content import load_crops_content
 from farm_system import (
     best_season_resilient_crop,
@@ -186,6 +191,12 @@ class SettlementTick:
         settlement: dict[str, Any],
         day: int,
     ) -> dict[str, Any]:
+        if self.rules_mode == "current":
+            initialize_settlement_cohorts(
+                world,
+                settlement,
+                world.cohorts,
+            )
         before_stores = copy.deepcopy(settlement["stores"])
         self._decay_player_attention(settlement)
         population_before = max(0, self._int_value(settlement.get("population"), 0))
@@ -315,6 +326,11 @@ class SettlementTick:
                 supplied=supplied,
             )
         )
+        if (
+            self.rules_mode == "current"
+            and settlement["population"] != population_before
+        ):
+            reconcile_settlement_cohorts(settlement, world.cohorts)
 
         weekly_changes: dict[str, Any] = {}
         if day % self.rules.weekly.interval_days == 0:
@@ -711,6 +727,12 @@ class SettlementTick:
         day: int,
         supplied: bool,
     ) -> dict[str, Any]:
+        if self.rules_mode == "current":
+            initialize_settlement_cohorts(
+                world,
+                settlement,
+                world.cohorts,
+            )
         before_population = self._int_value(settlement.get("population"), 0)
         before_defense = self._int_value(settlement.get("defense"), 0)
         population_delta = 0
@@ -753,6 +775,19 @@ class SettlementTick:
                 before_population + population_delta,
             ),
         )
+        if self.rules_mode == "current":
+            arrivals = max(
+                0,
+                settlement["population"] - before_population,
+            )
+            reconcile_settlement_cohorts(
+                settlement,
+                world.cohorts,
+                arrivals=arrivals,
+                preferred_tags=migration_preferred_tags(world, settlement),
+                arrival_key=str(day),
+                seed=world.seed,
+            )
         established_farms = []
         if (
             self.rules_mode == "current"

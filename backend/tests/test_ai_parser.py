@@ -480,6 +480,65 @@ def test_narrator_world_block_is_player_scoped_and_uses_discovery_projection():
     assert not any(character.isdigit() for character in player_one + player_two)
 
 
+def test_narration_context_has_a_capped_cohort_summary_for_known_settlements():
+    from cohorts_content import load_cohorts_content
+    from simulation_engine import SimulationResult, StructuredAction
+    from world_state import WorldState
+
+    room = fresh_room_state(seed=908)
+    world = WorldState.from_dict(room["world_state"])
+    settlement = world.settlements[0]
+    world.playerKnownWorld["players"]["player_1"]["settlements"][
+        settlement["id"]
+    ] = "known"
+    world.cohorts = [
+        {
+            "id": f"cohort_{index}",
+            "settlement_id": settlement["id"],
+            "name": "A very long group name " * 3,
+            "tags": [f"tag_{tag}" for tag in range(8)],
+            "count": 10 - index,
+            "morale": 70,
+        }
+        for index in range(5)
+    ]
+    room["world_state"] = world.to_dict()
+    action = StructuredAction("cohort-prompt", "rest", "player_1", "camp")
+    result = SimulationResult(
+        actionId=action.actionId,
+        actionType=action.actionType,
+        timeConsumed=0,
+        resourceChanges={},
+        playerStatusChanges=[],
+        locationChanges=[],
+        encounterProbability=0.0,
+        encounterOccurred=False,
+        encounterDetails={},
+        factionRelationshipChanges=[],
+        informationDiscovered=[],
+        worldEventsTriggered=[],
+        updatedWorldState=room["world_state"],
+    )
+
+    prompt = main._build_ai_narration_prompt(
+        1,
+        room,
+        action,
+        result,
+        "Rest and listen.",
+    )
+    world_block = prompt.split("WORLD STATE YOU KNOW\n", 1)[1].split(
+        "\nPLAYER INPUT:", 1
+    )[0]
+    cohort_line = next(
+        line for line in world_block.splitlines() if "Cohorts:" in line
+    )
+    summary_text = cohort_line[cohort_line.index("Cohorts:"):]
+
+    assert len(summary_text) <= load_cohorts_content().projection.narration_max_length
+    assert "\n" not in cohort_line
+
+
 def test_merge_state_validates_thread_links_and_keeps_old_threads_unchanged():
     from main import merge_state
 
