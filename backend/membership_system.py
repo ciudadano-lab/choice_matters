@@ -4,6 +4,7 @@ import hashlib
 import json
 from typing import Any
 
+from cohort_system import initialize_settlement_cohorts
 from cohorts_content import load_cohorts_content
 from membership_content import load_membership_content
 from world_content import load_world_content
@@ -310,6 +311,179 @@ def outsider_openness_delta(
     )
 
 
+def settlement_pressure_delta(
+    state: dict[str, Any],
+    action: Any,
+) -> float | None:
+    settlement_id = resolve_settlement_id(state, action.target)
+    settlement = _settlement_by_id(state, settlement_id)
+    if settlement_id is None or settlement is None:
+        return None
+
+    content = load_world_content().settlements
+    pressure = load_membership_content().settlement_pressure
+    population = max(0, _integer(settlement.get("population"), 0))
+    stores = settlement.get("stores", {})
+    food = max(
+        0,
+        _integer(stores.get("food"), 0) if isinstance(stores, dict) else 0,
+    )
+    daily = content.defaults.daily
+    population_units = (
+        (population + daily.population_unit - 1) // daily.population_unit
+        if population > 0
+        else 0
+    )
+    daily_food_need = population_units * max(
+        0,
+        _integer(daily.consumption_per_unit.get("food"), 0),
+    )
+    food_days = food / daily_food_need if daily_food_need else (
+        pressure.food_comfortable_days
+    )
+    food_score = _ascending_pressure_score(
+        food_days,
+        pressure.food_shortage_days,
+        pressure.food_comfortable_days,
+    )
+
+    tier = settlement_tier(population, content)
+    tier_rule = next(rule for rule in content.tiers if rule.tier == tier)
+    population_cap = (
+        tier_rule.max_population
+        if tier_rule.max_population is not None
+        else content.defaults.weekly.population_cap
+    )
+    if population_cap <= 0:
+        population_score = 1.0
+    else:
+        population_ratio = population / population_cap
+        population_score = _descending_pressure_score(
+            population_ratio,
+            pressure.population_comfortable_ratio,
+            pressure.population_overcrowded_ratio,
+        )
+
+    unrest = max(
+        0,
+        min(100, _integer(settlement.get("unrest"), content.defaults.unrest)),
+    )
+    unrest_score = _descending_pressure_score(
+        unrest,
+        pressure.unrest_comfortable,
+        pressure.unrest_severe,
+    )
+    return (
+        pressure.food_weight * food_score
+        + pressure.population_weight * population_score
+        + pressure.unrest_weight * unrest_score
+    )
+
+
+def declared_role_match(
+    state: dict[str, Any],
+    action: Any,
+) -> int | None:
+    settlement_id = resolve_settlement_id(state, action.target)
+    if settlement_id is None:
+        return None
+    parameters = action.parameters if isinstance(action.parameters, dict) else {}
+    declared_tags = parameters.get(
+        "roleTags",
+        parameters.get("role_tags", []),
+    )
+    if not isinstance(declared_tags, list):
+        return None
+    normalized_declared = sorted({
+        " ".join(tag.casefold().split())
+        for tag in declared_tags
+        if isinstance(tag, str) and tag.strip()
+    })
+    if not normalized_declared:
+        return None
+
+    cohorts = state.get("cohorts", [])
+    if not isinstance(cohorts, list):
+        return None
+    for cohort in sorted(
+        (
+            item for item in cohorts
+            if isinstance(item, dict)
+            and str(item.get("settlement_id", "")) == settlement_id
+        ),
+        key=lambda item: str(item.get("id", "")),
+    ):
+        tags = cohort.get("tags", [])
+        if not isinstance(tags, list):
+            continue
+        normalized_cohort = {
+            " ".join(tag.casefold().split())
+            for tag in tags
+            if isinstance(tag, str) and tag.strip()
+        }
+        if any(tag in normalized_cohort for tag in normalized_declared):
+            return 1
+    return None
+
+
+def _ensure_membership_cohort(
+    state: dict[str, Any],
+    settlement_id: str,
+    role_tags: tuple[str, ...] | list[str],
+) -> str | None:
+    settlement = _settlement_by_id(state, settlement_id)
+    if settlement is None:
+        raise ValueError(
+            f"Cannot initialize membership cohort for missing settlement {settlement_id!r}."
+        )
+    cohorts = state.get("cohorts")
+    if cohorts is None:
+        cohorts = []
+        state["cohorts"] = cohorts
+    if not isinstance(cohorts, list):
+        raise ValueError("World cohorts must be a list.")
+    if not any(
+        isinstance(cohort, dict)
+        and str(cohort.get("settlement_id", "")) == settlement_id
+        for cohort in cohorts
+    ):
+        initialize_settlement_cohorts(state, settlement, cohorts)
+    return _cohort_for_member(state, settlement_id, role_tags)
+
+
+def _settlement_by_id(
+    state: dict[str, Any],
+    settlement_id: str | None,
+) -> dict[str, Any] | None:
+    if settlement_id is None:
+        return None
+    settlements = state.get("settlements", [])
+    if isinstance(settlements, dict):
+        settlement = settlements.get(settlement_id)
+        return settlement if isinstance(settlement, dict) else None
+    if isinstance(settlements, list):
+        return next(
+            (
+                settlement
+                for settlement in settlements
+                if isinstance(settlement, dict)
+                and settlement.get("id") == settlement_id
+            ),
+            None,
+        )
+    return None
+
+
+def _ascending_pressure_score(value: float, lower: float, upper: float) -> float:
+    progress = max(0.0, min(1.0, (value - lower) / (upper - lower)))
+    return (2.0 * progress) - 1.0
+
+
+def _descending_pressure_score(value: float, lower: float, upper: float) -> float:
+    progress = max(0.0, min(1.0, (value - lower) / (upper - lower)))
+    return 1.0 - (2.0 * progress)
+
+
 def create_membership(
     player: dict[str, Any],
     settlement_id: str,
@@ -366,7 +540,7 @@ def grant_founder_membership(
         settlement_id,
         day=day,
         standing=load_membership_content().founder_standing,
-        cohort_id=_cohort_for_member(state, settlement_id, ()),
+        cohort_id=_ensure_membership_cohort(state, settlement_id, ()),
     )
 
 
@@ -384,7 +558,7 @@ def grant_join_membership(
         day=day,
         standing=load_membership_content().joiner_standing,
         role_tags=role_tags,
-        cohort_id=_cohort_for_member(state, settlement_id, role_tags),
+        cohort_id=_ensure_membership_cohort(state, settlement_id, role_tags),
     )
 
 

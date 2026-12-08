@@ -798,6 +798,22 @@ def _input_membership_offer_need_match_count(
     return matching_offer_need_count(state, action)
 
 
+def _input_membership_settlement_pressure_delta(
+    state: dict[str, Any], action: Any, ctx: InputContext
+) -> float | None:
+    from membership_system import settlement_pressure_delta
+
+    return settlement_pressure_delta(state, action)
+
+
+def _input_membership_declared_role_match(
+    state: dict[str, Any], action: Any, ctx: InputContext
+) -> int | None:
+    from membership_system import declared_role_match
+
+    return declared_role_match(state, action)
+
+
 INPUT_REGISTRY: Mapping[str, InputFunction] = MappingProxyType({
     "location.dangerLevel": _input_location_danger,
     "district.dangerLevel": _input_district_danger,
@@ -828,6 +844,8 @@ INPUT_REGISTRY: Mapping[str, InputFunction] = MappingProxyType({
     "membership.previous_standing_delta": _input_membership_previous_standing_delta,
     "membership.outsider_openness_delta": _input_membership_outsider_openness_delta,
     "membership.offer_need_match_count": _input_membership_offer_need_match_count,
+    "membership.settlement_pressure_delta": _input_membership_settlement_pressure_delta,
+    "membership.declared_role_match": _input_membership_declared_role_match,
 })
 _NUMERIC_INPUTS = frozenset({
     "location.dangerLevel",
@@ -845,6 +863,8 @@ _NUMERIC_INPUTS = frozenset({
     "membership.previous_standing_delta",
     "membership.outsider_openness_delta",
     "membership.offer_need_match_count",
+    "membership.settlement_pressure_delta",
+    "membership.declared_role_match",
     "plan.known_location_ratio",
     "plan.unknown_location_ratio",
     "plan.owned_item_ratio",

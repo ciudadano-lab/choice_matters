@@ -71,5 +71,56 @@
     "status": "live",
     "source": "human",
     "rules": ["current"]
+  },
+  {
+    "id": "settlement_pressure",
+    "order": 40,
+    "label": "Settlement pressure",
+    "category": "membership",
+    "kind": "situation",
+    "role": "modifier",
+    "applies_to": {
+      "step_kinds": ["gate"],
+      "chains": ["membership_join_chain"]
+    },
+    "calc": {
+      "type": "linear",
+      "input": "membership.settlement_pressure_delta",
+      "per_unit": 0.15,
+      "unit_size": 1,
+      "floor": false,
+      "clamp_min": -1,
+      "max_units": 1
+    },
+    "cap": 0.15,
+    "explanation": "Food days available relative to population need, population relative to its tier cap, and settlement unrest are weighted by membership pressure content; scarcity, overcrowding, and unrest reduce acceptance, while comfortable conditions raise it.",
+    "status": "live",
+    "source": "human",
+    "rules": ["current"]
+  },
+  {
+    "id": "declared_role_match",
+    "order": 50,
+    "label": "Declared role match",
+    "category": "membership",
+    "kind": "situation",
+    "role": "modifier",
+    "applies_to": {
+      "step_kinds": ["gate"],
+      "chains": ["membership_join_chain"]
+    },
+    "calc": {
+      "type": "linear",
+      "input": "membership.declared_role_match",
+      "per_unit": 0.08,
+      "unit_size": 1,
+      "floor": true,
+      "max_units": 1
+    },
+    "cap": 0.08,
+    "explanation": "A player's declared roleTags add a bonus only when at least one tag matches an existing cohort tag; unmatched or absent tags have no effect.",
+    "status": "live",
+    "source": "human",
+    "rules": ["current"]
   }
 ]

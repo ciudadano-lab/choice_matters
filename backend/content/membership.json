@@ -8,6 +8,17 @@
   "joiner_standing": 50,
   "rejected_attention_delta": 1,
   "attention_cap": 100,
+  "settlement_pressure": {
+    "food_shortage_days": 3,
+    "food_comfortable_days": 30,
+    "population_comfortable_ratio": 0.5,
+    "population_overcrowded_ratio": 0.9,
+    "unrest_comfortable": 20,
+    "unrest_severe": 80,
+    "food_weight": 0.4,
+    "population_weight": 0.35,
+    "unrest_weight": 0.25
+  },
   "offerings": {
     "food": {"resource": "food", "amount": 5},
     "water": {"resource": "water", "amount": 5},

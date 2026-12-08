@@ -774,11 +774,19 @@ def test_current_establish_settlement_keeps_starting_population_and_grant():
 
     settlement = result.updatedWorldState["settlements"][0]
     location = result.updatedWorldState["locations"][0]
+    founder_membership = result.updatedWorldState["players"][0]["memberships"][
+        settlement["id"]
+    ]
     assert 3 <= settlement["population"] <= 10
     assert settlement["stores"]["food"] > 0
     assert settlement["stores"]["water"] > 0
     assert location["isSettled"] is True
     assert location["settlementId"] == settlement["id"]
+    assert founder_membership["cohort_id"] in {
+        cohort["id"]
+        for cohort in result.updatedWorldState["cohorts"]
+        if cohort["settlement_id"] == settlement["id"]
+    }
     assert sum(
         cohort["count"]
         for cohort in result.updatedWorldState["cohorts"]

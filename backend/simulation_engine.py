@@ -1114,6 +1114,21 @@ class SimulationEngine:
             settlement = self._get_settlement(state, settlement_id)
             if settlement_id is None or settlement is None:
                 return f"No known settlement by that name: {action.target!r}."
+            from information_layer import InformationLayer
+
+            known_settlements = InformationLayer().get_player_known_world(
+                state,
+                player_id=action.actor,
+            ).get("settlements", [])
+            if not any(
+                isinstance(item, dict)
+                and item.get("id") == settlement_id
+                and item.get("discoveryLevel") == "known"
+                for item in known_settlements
+            ):
+                return "You must know the settlement before joining it."
+            if str(settlement.get("status", "")).casefold() == "abandoned":
+                return "An abandoned settlement cannot accept new members."
             memberships = player.get("memberships", {})
             membership = (
                 memberships.get(settlement_id)

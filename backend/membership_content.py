@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -20,6 +21,42 @@ class MembershipOffering(MembershipContentModel):
     amount: StrictInt = Field(gt=0)
 
 
+class SettlementPressureRules(MembershipContentModel):
+    food_shortage_days: StrictInt = Field(ge=0)
+    food_comfortable_days: StrictInt = Field(gt=0)
+    population_comfortable_ratio: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    population_overcrowded_ratio: float = Field(gt=0.0, le=1.0, allow_inf_nan=False)
+    unrest_comfortable: StrictInt = Field(ge=0, le=100)
+    unrest_severe: StrictInt = Field(ge=0, le=100)
+    food_weight: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    population_weight: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    unrest_weight: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def validate_pressure_ranges(self) -> SettlementPressureRules:
+        if self.food_comfortable_days <= self.food_shortage_days:
+            raise ValueError(
+                "food_comfortable_days must exceed food_shortage_days"
+            )
+        if (
+            self.population_overcrowded_ratio
+            <= self.population_comfortable_ratio
+        ):
+            raise ValueError(
+                "population_overcrowded_ratio must exceed "
+                "population_comfortable_ratio"
+            )
+        if self.unrest_severe <= self.unrest_comfortable:
+            raise ValueError("unrest_severe must exceed unrest_comfortable")
+        if not math.isclose(
+            self.food_weight + self.population_weight + self.unrest_weight,
+            1.0,
+            abs_tol=1e-9,
+        ):
+            raise ValueError("settlement pressure weights must sum to 1")
+        return self
+
+
 class MembershipContent(MembershipContentModel):
     max_memberships: StrictInt = Field(gt=0)
     join_cooldown_days: StrictInt = Field(ge=0)
@@ -31,6 +68,7 @@ class MembershipContent(MembershipContentModel):
     rejected_attention_delta: StrictInt = Field(ge=0)
     attention_cap: StrictInt = Field(gt=0)
     offerings: dict[str, MembershipOffering]
+    settlement_pressure: SettlementPressureRules
 
     @model_validator(mode="after")
     def validate_values(self) -> MembershipContent:

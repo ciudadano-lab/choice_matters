@@ -1,6 +1,7 @@
 import copy
 
 from cohorts_content import load_cohorts_content
+from factor_library import get_library
 from membership_content import load_membership_content
 from membership_system import (
     active_memberships,
@@ -46,6 +47,7 @@ def _state(*, openness=50, inventory=None, day=1):
             "name": "School Camp",
             "location_id": "school",
             "population": 20,
+            "unrest": 10,
             "stores": {
                 "food": 0,
                 "water": 20,
@@ -63,14 +65,31 @@ def _state(*, openness=50, inventory=None, day=1):
             "loyalty": 50,
             "outsider_openness": openness,
         }],
+        "playerKnownWorld": {
+            "players": {
+                "player_1": {
+                    "settlements": {
+                        "settlement_school": "known",
+                    },
+                },
+            },
+        },
         "resources": {},
     }
 
 
-def _action(action_id="join-1", *, target="settlement_school", offered=None):
+def _action(
+    action_id="join-1",
+    *,
+    target="settlement_school",
+    offered=None,
+    role_tags=None,
+):
     parameters = {}
     if offered is not None:
         parameters["offeredItems"] = list(offered)
+    if role_tags is not None:
+        parameters["roleTags"] = list(role_tags)
     return StructuredAction(
         actionId=action_id,
         actionType="join_settlement",
@@ -176,6 +195,144 @@ def test_join_chance_uses_count_weighted_cohort_openness_and_matching_offers():
         item["source"] == "offered_needed_items"
         for item in open_step.modifiers
     )
+
+
+def test_join_rejects_unknown_settlement_without_state_change():
+    state = _state(openness=100)
+    state["playerKnownWorld"]["players"]["player_1"]["settlements"] = {}
+    before = copy.deepcopy(state)
+
+    result = SimulationEngine(seed=12).apply(
+        state,
+        _action(),
+        rules="current",
+    )
+
+    assert result.rejected is True
+    assert result.rejectionReason == "You must know the settlement before joining it."
+    assert result.updatedWorldState == before
+    assert state == before
+    assert result.rollLog == []
+
+
+def test_join_rejects_abandoned_settlement_without_state_change():
+    state = _state(openness=100)
+    state["settlements"][0]["status"] = "abandoned"
+    before = copy.deepcopy(state)
+
+    result = SimulationEngine(seed=12).apply(
+        state,
+        _action(),
+        rules="current",
+    )
+
+    assert result.rejected is True
+    assert result.rejectionReason == "An abandoned settlement cannot accept new members."
+    assert result.updatedWorldState == before
+    assert state == before
+    assert result.rollLog == []
+
+
+def test_settlement_pressure_reduces_join_chance_for_starving_and_full_settlements():
+    comfortable = _state(openness=50)
+    comfortable["settlements"][0]["stores"]["food"] = 100
+    starving = copy.deepcopy(comfortable)
+    starving["settlements"][0]["stores"]["food"] = 0
+    full = copy.deepcopy(comfortable)
+    full["settlements"][0]["population"] = 30
+
+    comfortable_step = run_chain(
+        comfortable,
+        _action(),
+        41,
+        rules="current",
+    ).steps[0]
+    starving_step = run_chain(
+        starving,
+        _action(),
+        41,
+        rules="current",
+    ).steps[0]
+    full_step = run_chain(
+        full,
+        _action(),
+        41,
+        rules="current",
+    ).steps[0]
+
+    assert comfortable_step.chance > starving_step.chance
+    assert comfortable_step.chance > full_step.chance
+    assert next(
+        item for item in starving_step.modifiers
+        if item["source"] == "settlement_pressure"
+    )["delta"] < next(
+        item for item in comfortable_step.modifiers
+        if item["source"] == "settlement_pressure"
+    )["delta"]
+    assert next(
+        item for item in full_step.modifiers
+        if item["source"] == "settlement_pressure"
+    )["delta"] < next(
+        item for item in comfortable_step.modifiers
+        if item["source"] == "settlement_pressure"
+    )["delta"]
+
+
+def test_declared_role_match_only_bonuses_tags_present_in_cohorts():
+    state = _state(openness=50)
+    state["cohorts"][0]["tags"] = ["workers", "farming"]
+    no_tags = run_chain(state, _action(), 41, rules="current").steps[0]
+    unmatched = run_chain(
+        state,
+        _action(role_tags=["healing"]),
+        41,
+        rules="current",
+    ).steps[0]
+    matched = run_chain(
+        state,
+        _action(role_tags=["Farming"]),
+        41,
+        rules="current",
+    ).steps[0]
+
+    assert unmatched.chance == no_tags.chance
+    assert matched.chance > no_tags.chance
+    assert not any(
+        item["source"] == "declared_role_match"
+        for item in unmatched.modifiers
+    )
+    role_match_delta = next(
+        item for item in matched.modifiers
+        if item["source"] == "declared_role_match"
+    )["delta"]
+    role_match_factor = next(
+        factor
+        for factor in get_library().factors
+        if factor.id == "declared_role_match"
+    )
+    assert role_match_delta == role_match_factor.cap
+
+
+def test_day_one_join_initializes_cohorts_before_assigning_membership():
+    state = _state(openness=50)
+    state["cohorts"] = []
+    action = _action()
+    result = _apply_with_outcome(state, action, accepted=True)
+
+    assert result.updatedWorldState["currentDay"] == 1
+    settlement = result.updatedWorldState["settlements"][0]
+    membership = result.updatedWorldState["players"][0]["memberships"][
+        "settlement_school"
+    ]
+    settlement_cohorts = [
+        cohort for cohort in result.updatedWorldState["cohorts"]
+        if cohort["settlement_id"] == "settlement_school"
+    ]
+    assert settlement_cohorts
+    assert membership["cohort_id"] in {
+        cohort["id"] for cohort in settlement_cohorts
+    }
+    assert sum(cohort["count"] for cohort in settlement_cohorts) == settlement["population"]
 
 
 def test_remembered_standing_is_a_named_capped_factor_and_absent_for_newcomers():
