@@ -1507,8 +1507,27 @@ function renderMap(){
         title.textContent = `${p.loc.name} (${districtName})${settlementByLocationId[p.loc.id] ? "\nSettlement: " + (settlementByLocationId[p.loc.id].name || "") + " · Population " + (settlementByLocationId[p.loc.id].population || 0) + " · Tier " + settlementTier(Number(settlementByLocationId[p.loc.id].population || 0), settlementByLocationId[p.loc.id].tier) : ""}\nDanger: ${p.loc.dangerLevel}/4 · Security: ${p.loc.securityLevel}/3\nFaction: ${p.loc.controllingFaction || "None"}`;
         building.appendChild(title);
 
-        const iconFile = findIconFile(p.loc.name, locationIconLookup);
-        if(iconFile){
+        
+        const isFoundedSite = p.loc.type === "founded_site" || p.loc.playerFounded === true;
+        const siteSettlement = settlementByLocationId[p.loc.id];
+        const iconFile = isFoundedSite ? null : findIconFile(p.loc.name, locationIconLookup);
+        if(isFoundedSite){
+          const tier = settlementTier(Number(siteSettlement?.population || 0), siteSettlement?.tier) || 1;
+          const icon = document.createElementNS(NS, "image");
+          icon.setAttribute("href", `/assets/icons/settlement_level${Math.min(Math.max(tier,1),4)}.svg`);
+          icon.setAttribute("x", spriteX);
+          icon.setAttribute("y", spriteY);
+          icon.setAttribute("width", spriteSize);
+          icon.setAttribute("height", spriteSize);
+          icon.setAttribute("preserveAspectRatio", "xMidYMid meet");
+          icon.addEventListener("error", () => {
+            icon.remove();
+            addBuildingPlaceholder(building, spriteX, spriteY, spriteSize, NS);
+          }, { once: true });
+          building.appendChild(icon);
+        } else if(iconFile){
+        
+          
           const icon = document.createElementNS(NS, "image");
           icon.setAttribute("href", `/assets/locations/${encodeURIComponent(iconFile)}`);
           icon.setAttribute("x", spriteX);
