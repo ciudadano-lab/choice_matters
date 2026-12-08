@@ -905,6 +905,7 @@ def test_current_free_cell_founding_rejects_invalid_cells_without_mutation(
 
 def test_current_free_cell_founding_creates_a_discovered_site_and_preserves_old_roads():
     from information_layer import InformationLayer
+    from membership_content import load_membership_content
 
     world = _generated_founding_world()
     x, y = _free_cell_in_world(world)
@@ -945,6 +946,16 @@ def test_current_free_cell_founding_creates_a_discovered_site_and_preserves_old_
     assert site["environment"]
     assert settlement["location_id"] == site["id"]
     assert settlement["founderId"] == "player_1"
+    founder_membership = result.updatedWorldState["players"][0]["memberships"][
+        settlement["id"]
+    ]
+    assert founder_membership["status"] == "member"
+    assert founder_membership["standing"] == load_membership_content().founder_standing
+    assert founder_membership["cohort_id"] in {
+        cohort["id"]
+        for cohort in result.updatedWorldState["cohorts"]
+        if cohort["settlement_id"] == settlement["id"]
+    }
     assert 3 <= settlement["population"] <= 10
     assert sum(
         cohort["count"]

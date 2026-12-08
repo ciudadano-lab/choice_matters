@@ -15,6 +15,7 @@ if str(BACKEND_DIR) not in sys.path:
 from world_state import WorldState, assign_spawn_to_player
 from world_rules import render_world_rules
 from action_registry import get_live_action_ids
+from membership_system import membership_summary
 
 VALID_PLAYERS = [1, 2, 3]
 
@@ -46,6 +47,8 @@ TACTICAL_ACTION_TYPES = (
     "establish_settlement",
     "establish_farm",
     "establish_herd",
+    "join_settlement",
+    "leave_settlement",
     "hunt",
     "slaughter",
 )
@@ -254,13 +257,25 @@ def build_system_prompt(player_num: int, room_state: dict, interaction_target: i
     if nearby_locations:
         nearby_text = ", ".join(nearby_locations)
         local_context = f"\nLOCAL CONTEXT: The survivor knows the surrounding area includes {nearby_text}."
+    world_state = room_state.get("world_state", {})
+    membership_context = ""
+    food_economy_version = (
+        world_state.get("foodEconomyVersion")
+        if isinstance(world_state, dict)
+        else None
+    )
+    if type(food_economy_version) is int and food_economy_version >= 1:
+        membership_context = (
+            "\n"
+            + membership_summary(f"player_{player_num}", world_state)
+        )
 
     return f"""You are the narrator and game master of a zombie-apocalypse sandbox survival simulation. You are running the storyline for {seed['displayName']}, who is {seed['philosophy']} The default strategic period is {STRATEGIC_PERIOD_DAYS} days (three weeks); policy decisions represent commitments whose consequences unfold over that period. Tactical actions remain valid during the transition. It has been only a few days since the outbreak began; the undead are still the most immediate threat, but resource scarcity and other survivors will matter increasingly as time goes on.
 
 {SHARED_RULES}
 {render_world_rules()}
 CURRENT FACTS:
-Day {f['day']} · Location: {f['location']} · Population: {f['population']} · Survival Score: {f['survivalScore']} · Ethics Score: {f['ethicsScore']}{local_context}
+Day {f['day']} · Location: {f['location']} · Population: {f['population']} · Survival Score: {f['survivalScore']} · Ethics Score: {f['ethicsScore']}{local_context}{membership_context}
 
 OPEN THREADS:
 {thread_block}

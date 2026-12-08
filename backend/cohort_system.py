@@ -171,26 +171,118 @@ def initialize_settlement_cohorts(
     }
     records: list[dict[str, Any]] = []
     for template in templates:
-        record = {
-            "id": stable_cohort_id(
-                settlement_id,
-                template.name,
-                list(template.tags),
-            ),
-            "settlement_id": settlement_id,
-            "name": template.name,
-            "tags": list(template.tags),
-            "count": allocations[template.id],
-            "morale": content.defaults.morale,
-            "loyalty": content.defaults.loyalty,
-            "grievances": [],
-            "demands": [],
-        }
+        record = _cohort_record(
+            settlement_id,
+            template,
+            allocations[template.id],
+            morale=content.defaults.morale,
+            loyalty=content.defaults.loyalty,
+        )
         if record["count"] > 0:
             cohorts.append(record)
             records.append(record)
     reconcile_settlement_cohorts(settlement, cohorts)
     return records
+
+
+def reevaluate_settlement_cohort_templates(
+    world_state: Any,
+    settlement: dict[str, Any],
+    cohorts: list[dict[str, Any]],
+    *,
+    day: int,
+) -> list[dict[str, Any]]:
+    content = load_cohorts_content()
+    if day % content.reevaluate_interval_days != 0:
+        return []
+
+    settlement_id = str(settlement.get("id", ""))
+    existing = _settlement_cohorts(cohorts, settlement_id)
+    identities = {
+        (
+            " ".join(str(cohort.get("name", "")).casefold().split()),
+            tuple(sorted(
+                tag.casefold()
+                for tag in cohort.get("tags", [])
+                if isinstance(tag, str)
+            )),
+        )
+        for cohort in existing
+    }
+    created: list[dict[str, Any]] = []
+    for template in content.templates:
+        identity = (
+            " ".join(template.name.casefold().split()),
+            tuple(sorted(tag.casefold() for tag in template.tags)),
+        )
+        if identity in identities or not _matches_template(
+            world_state,
+            settlement,
+            template,
+        ):
+            continue
+
+        donor_weights = [
+            (
+                str(cohort.get("id", "")),
+                max(0, _integer(cohort.get("count"), 0) - 1),
+                cohort,
+            )
+            for cohort in existing
+        ]
+        available = sum(weight for _, weight, _ in donor_weights)
+        cohort_size = min(template.minimum_count, available)
+        if cohort_size <= 0:
+            continue
+        transfers = _largest_remainder(
+            cohort_size,
+            donor_weights,
+            tie_key=f"template:{settlement_id}:{template.id}:{day}",
+        )
+        for cohort in existing:
+            cohort["count"] = (
+                _integer(cohort.get("count"), 0)
+                - transfers.get(str(cohort.get("id", "")), 0)
+            )
+        record = _cohort_record(
+            settlement_id,
+            template,
+            cohort_size,
+            morale=content.defaults.morale,
+            loyalty=content.defaults.loyalty,
+        )
+        cohorts.append(record)
+        existing.append(record)
+        created.append(record)
+        identities.add(identity)
+
+    return created
+
+
+def _cohort_record(
+    settlement_id: str,
+    template: CohortTemplate,
+    count: int,
+    *,
+    morale: int,
+    loyalty: int,
+) -> dict[str, Any]:
+    return {
+        "id": stable_cohort_id(
+            settlement_id,
+            template.name,
+            list(template.tags),
+        ),
+        "settlement_id": settlement_id,
+        "name": template.name,
+        "tags": list(template.tags),
+        "count": count,
+        "morale": morale,
+        "loyalty": loyalty,
+        "outsider_openness": template.outsider_openness,
+        "grievances": [],
+        "demands": [],
+    }
 
 
 def reconcile_settlement_cohorts(
@@ -231,19 +323,23 @@ def reconcile_settlement_cohorts(
             and any(tag in preferred_tags for tag in cohort["tags"])
         ]
         candidates = matching or records
-        largest_count = max(_integer(cohort.get("count"), 0) for cohort in candidates)
-        tied = sorted(
-            (
-                cohort for cohort in candidates
-                if _integer(cohort.get("count"), 0) == largest_count
-            ),
-            key=lambda cohort: str(cohort.get("id", "")),
+        arrival_allocations = _largest_remainder(
+            arrival_count,
+            [
+                (
+                    str(cohort.get("id", "")),
+                    max(0, _integer(cohort.get("count"), 0)),
+                    cohort,
+                )
+                for cohort in candidates
+            ],
+            tie_key=f"{seed}:{settlement_id}:migration:{arrival_key}",
         )
-        tie_digest = hashlib.sha256(
-            f"{seed}:{settlement_id}:migration:{arrival_key}".encode("utf-8")
-        ).digest()
-        selected = tied[int.from_bytes(tie_digest[:8], "big") % len(tied)]
-        selected["count"] = _integer(selected.get("count"), 0) + arrival_count
+        for cohort in candidates:
+            cohort["count"] = (
+                _integer(cohort.get("count"), 0)
+                + arrival_allocations.get(str(cohort.get("id", "")), 0)
+            )
 
     cohorts[:] = [
         cohort

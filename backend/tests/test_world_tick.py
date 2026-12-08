@@ -57,8 +57,10 @@ def test_policy_dispatch_reaches_every_tactical_action(policy, expected_action_t
 
 def test_policy_dispatch_covers_canonical_tactical_taxonomy():
     reachable_types = {expected for _, expected in TACTICAL_POLICY_CASES}
+    social_actions = {"join_settlement", "leave_settlement"}
 
-    assert reachable_types == set(TACTICAL_ACTION_TYPES)
+    assert reachable_types == set(TACTICAL_ACTION_TYPES) - social_actions
+    assert social_actions.isdisjoint(reachable_types)
 
 
 def test_current_settlement_raids_take_food_and_can_damage_assets(monkeypatch):

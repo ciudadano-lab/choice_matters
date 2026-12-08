@@ -22,7 +22,7 @@ BACKEND_DIR = Path(__file__).resolve().parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from action_registry import get_prompt_action_types
+from action_registry import get_live_actions, get_prompt_action_types
 from economy import apply_action_yield
 from env_config import (
     INTERRUPT_TIMEOUT_SECONDS,
@@ -758,6 +758,13 @@ def _normalize_location_ids(world_state: dict[str, Any], player_id: str = "playe
     return ", ".join(location_ids) if location_ids else "(none)"
 
 
+def _membership_actions_enabled(world_state: Any) -> bool:
+    if not isinstance(world_state, dict):
+        return False
+    version = world_state.get("foodEconomyVersion")
+    return type(version) is int and version >= 1
+
+
 def _build_ai_action_parse_prompt(player_num: int, actor_id: str, room_state: dict, user_text: str, interaction_target: int | None = None) -> str:
     st = room_state["players"][str(player_num)]
     known_locations = _normalize_location_ids(room_state.get("world_state", {}), player_id=actor_id)
@@ -797,13 +804,57 @@ def _build_ai_action_parse_prompt(player_num: int, actor_id: str, room_state: di
         if isinstance(event, dict) and event.get("summary")
     ) if pending_events else "(none)"
 
+    world_state = room_state.get("world_state", {})
+    membership_actions_enabled = _membership_actions_enabled(world_state)
     action_types = get_prompt_action_types(include_policy_only=True)
+    membership_parameter_fields = ""
+    membership_prompt_context = ""
+    membership_instruction = ""
+    action_scope_instruction = (
+        "Tactical actions are internal simulation details and must not be "
+        "returned as the player's action type."
+    )
+    target_instruction = "Use only the available location ids for the target."
+    if membership_actions_enabled:
+        action_types += "|join_settlement|leave_settlement"
+        membership_parameter_fields = (
+            ',\n        "offeredItems": [],\n        "roleTags": []'
+        )
+        known_world = InformationLayer().get_player_known_world(
+            world_state,
+            player_id=actor_id,
+        )
+        known_settlements = [
+            {"id": item.get("id"), "name": item.get("name")}
+            for item in known_world.get("settlements", [])
+            if isinstance(item, dict)
+            and item.get("id")
+            and item.get("discoveryLevel") in {"met", "known"}
+        ]
+        membership_prompt_context = (
+            f"Available known settlements: {known_settlements}.\n"
+        )
+        membership_instruction = (
+            "For an explicit request to join or leave a known settlement, "
+            "use join_settlement or leave_settlement directly; include optional "
+            "offered item names in parameters.offeredItems. The engine decides "
+            "acceptance; do not narrate or assume the result. Membership payloads "
+            "do not need a policy or planFeatures.\n"
+        )
+        action_scope_instruction = (
+            "Tactical actions are internal simulation details except the "
+            "explicit join_settlement and leave_settlement requests described below."
+        )
+        target_instruction = (
+            "For membership actions, target a known settlement by its listed id "
+            "or name; otherwise use only the available location ids."
+        )
     return f"""You are a structured-action parser for a zombie survival sandbox.
 The current player is Player {player_num}.
-Strategic cadence: one policy decision normally covers {STRATEGIC_PERIOD_DAYS} days (three weeks). Choose one policy category and state its concrete focus. Tactical actions are internal simulation details and must not be returned as the player's action type.
-Player facts: day {st['facts'].get('day')}, location {st['facts'].get('location')}, population {st['facts'].get('population')}, survivalScore {st['facts'].get('survivalScore')}, ethicsScore {st['facts'].get('ethicsScore')}.
+Strategic cadence: one policy decision normally covers {STRATEGIC_PERIOD_DAYS} days (three weeks). Choose one policy category and state its concrete focus. {action_scope_instruction}
+{membership_instruction}Player facts: day {st['facts'].get('day')}, location {st['facts'].get('location')}, population {st['facts'].get('population')}, survivalScore {st['facts'].get('survivalScore')}, ethicsScore {st['facts'].get('ethicsScore')}.
 Available location ids: {known_locations}.
-Tracked player entities:
+{membership_prompt_context}Tracked player entities:
 {entity_block}
 Active status effects:
 {status_effects_block}
@@ -833,7 +884,7 @@ Return exactly one fenced JSON code block and nothing else. The block must conta
         "resourceCost": {{}}
     }},
     "parameters": {{
-        "targetEntity": null
+        "targetEntity": null{membership_parameter_fields}
     }},
     "timeCost": 1,
     "resourceCost": {{ }},
@@ -850,7 +901,7 @@ Return exactly one fenced JSON code block and nothing else. The block must conta
 }}
 ```
 Include `targetEntity` only when the action specifically names another player's companion or possession; otherwise omit it entirely or leave it `null`. Never emit an empty placeholder object for an action without an entity claim.
-Use `policy.focus` to state the concrete priority or stance and `policy.commitmentDays` for the intended commitment length. Use `policy.pivotalTiming` as `immediate` when the focus describes an action happening right away, such as attacking or traveling immediately. Use `culmination` when the focus describes building toward an outcome over the commitment, such as gathering resources before founding a settlement. When ambiguous, use `culmination`. Use only the available location ids for the target.
+Use `policy.focus` to state the concrete priority or stance and `policy.commitmentDays` for the intended commitment length. Use `policy.pivotalTiming` as `immediate` when the focus describes an action happening right away, such as attacking or traveling immediately. Use `culmination` when the focus describes building toward an outcome over the commitment, such as gathering resources before founding a settlement. When ambiguous, use `culmination`. {target_instruction}
 Use feasibility `grounded` for wholly plausible requests and `impossible` when the requested effect itself is impossible. Use `partial` only when the request contains both a plausible action and an impossible claim. For `partial`, `groundedAction` is REQUIRED and must contain only the plausible action, with a policy focus that excludes the impossible claim; set `strippedClaim` to that excluded claim. If no meaningful grounded action remains, use `impossible`.
 For planFeatures: Facts only. List only what the player's text explicitly says; Do NOT judge or score the plan. Use [] / false / "unspecified" when something is not stated. targetLocationIds must come from the available location ids.
 Do not include any explanation, narrative, or text before or after the fenced JSON block."""
@@ -902,6 +953,8 @@ def _build_action_from_payload(
     payload: Any,
     *,
     player_text: str | None = None,
+    allow_membership_actions: bool = False,
+    expected_actor_id: str | None = None,
 ) -> tuple[StructuredAction | None, str | None]:
     if not isinstance(payload, dict):
         return None, "AI parse returned invalid JSON payload."
@@ -946,6 +999,59 @@ def _build_action_from_payload(
             action_payload = payload
 
         action_type = str(action_payload["actionType"]).strip().casefold()
+        membership_action_types = {"join_settlement", "leave_settlement"}
+        if action_type in membership_action_types:
+            if not allow_membership_actions:
+                return None, "Player-facing actions must use a strategic policy category."
+            target = action_payload.get("target")
+            actor = action_payload.get("actor")
+            action_id = action_payload.get("actionId")
+            if not isinstance(target, str) or not isinstance(actor, str) or not isinstance(action_id, str):
+                return None, "Membership actions require string actionId, actor, and target fields."
+            if expected_actor_id is not None and actor != expected_actor_id:
+                return None, "Membership action actor must match the current player."
+            definition = get_live_actions().get(action_type)
+            if definition is None:
+                return None, f"Membership action {action_type!r} is not registered as live."
+            raw_parameters = action_payload.get("parameters", {})
+            if not isinstance(raw_parameters, dict):
+                raw_parameters = {}
+            parameters: dict[str, Any] = {}
+            if action_type == "join_settlement":
+                offered = raw_parameters.get(
+                    "offeredItems",
+                    raw_parameters.get("offered_items", []),
+                )
+                role_tags = raw_parameters.get(
+                    "roleTags",
+                    raw_parameters.get("role_tags", []),
+                )
+                if not isinstance(offered, list) or any(
+                    not isinstance(item, str) or not item.strip()
+                    for item in offered
+                ):
+                    return None, "offeredItems must be a list of non-empty item names."
+                if not isinstance(role_tags, list) or any(
+                    not isinstance(tag, str) or not tag.strip()
+                    for tag in role_tags
+                ):
+                    return None, "roleTags must be a list of non-empty strings."
+                parameters = {
+                    "offeredItems": [item.strip() for item in offered],
+                    "roleTags": [tag.strip() for tag in role_tags],
+                }
+            return (
+                StructuredAction(
+                    actionId=action_id,
+                    actionType=action_type,
+                    actor=actor,
+                    target=target,
+                    parameters=parameters,
+                    timeCost=definition.time_cost,
+                    resourceCost={},
+                ),
+                None,
+            )
         if action_type not in POLICY_ACTION_TYPES:
             return None, "Player-facing actions must use a strategic policy category."
         parameters = action_payload.get("parameters")
@@ -1092,6 +1198,10 @@ async def _parse_action_with_llm(
         action, parse_error = _build_action_from_payload(
             payload,
             player_text=user_text,
+            allow_membership_actions=_membership_actions_enabled(
+                room_state.get("world_state")
+            ),
+            expected_actor_id=actor_id,
         )
         if feasibility == "partial" and action is not None and action.actionType == "failed_attempt":
             feasibility = "impossible"

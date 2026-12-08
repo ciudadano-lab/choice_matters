@@ -1,11 +1,17 @@
+import json
+from pathlib import Path
+
+import pytest
+
 from cohort_system import (
     cohort_projection_summary,
     cohort_summary_line,
     initialize_settlement_cohorts,
     reconcile_settlement_cohorts,
+    reevaluate_settlement_cohort_templates,
     stable_cohort_id,
 )
-from cohorts_content import load_cohort_tags_content, load_cohorts_content
+from cohorts_content import CohortsContent, load_cohort_tags_content, load_cohorts_content
 from world_state import WorldState
 
 
@@ -50,6 +56,18 @@ def test_cohort_content_describes_known_tags_and_keeps_templates_open():
         "students",
     }
     assert any(template.required_asset_collection == "farms" for template in cohorts.templates)
+    assert cohorts.reevaluate_interval_days == 7
+    assert cohorts.defaults.outsider_openness == 50
+    assert all(0 <= template.outsider_openness <= 100 for template in cohorts.templates)
+
+
+def test_cohort_template_rejects_out_of_range_outsider_openness():
+    path = Path(__file__).resolve().parents[1] / "content" / "cohorts.json"
+    content = json.loads(path.read_text(encoding="utf-8"))
+    content["templates"][0]["outsider_openness"] = 101
+
+    with pytest.raises(ValueError):
+        CohortsContent.model_validate(content)
 
 
 def test_initial_cohorts_are_template_driven_deterministic_and_balanced():
@@ -178,7 +196,7 @@ def test_reconciliation_is_proportional_deterministic_and_drops_empty_cohorts():
     assert all(cohort["count"] > 0 for cohort in first)
 
 
-def test_migration_arrivals_join_largest_fitting_cohort_with_hash_ties():
+def test_migration_arrivals_split_proportionally_across_matching_cohorts():
     settlement = _settlement(10)
     records = [
         {
@@ -219,8 +237,101 @@ def test_migration_arrivals_join_largest_fitting_cohort_with_hash_ties():
 
     assert first == second
     assert result["farmers_a"] + result["farmers_b"] == 14
+    assert result["farmers_a"] == result["farmers_b"] == 7
     assert result.get("workers", 0) == 0
     assert sum(result.values()) == settlement["population"]
+
+
+def test_migration_arrivals_fall_back_to_all_cohorts_without_a_tag_match():
+    settlement = _settlement(10)
+    records = [
+        {
+            "id": "workers_a",
+            "settlement_id": settlement["id"],
+            "name": "Workers A",
+            "tags": ["workers"],
+            "count": 5,
+        },
+        {
+            "id": "workers_b",
+            "settlement_id": settlement["id"],
+            "name": "Workers B",
+            "tags": ["workers"],
+            "count": 5,
+        },
+    ]
+    settlement["population"] = 13
+
+    reconcile_settlement_cohorts(
+        settlement,
+        records,
+        arrivals=3,
+        preferred_tags=("farming",),
+        arrival_key="week-4",
+        seed=19,
+    )
+
+    assert sorted(cohort["count"] for cohort in records) == [6, 7]
+    assert sum(cohort["count"] for cohort in records) == 13
+
+
+def test_weekly_template_reevaluation_adds_matching_cohorts_without_shrinking_donors_to_zero():
+    settlement = _settlement(10)
+    world = _world(
+        "school",
+        "education",
+        farms=[{"id": "farm_test", "location_id": "location_test"}],
+    )
+    cohorts = [
+        {
+            "id": "workers",
+            "settlement_id": settlement["id"],
+            "name": "General workers",
+            "tags": ["workers"],
+            "count": 7,
+            "morale": 50,
+            "loyalty": 50,
+        },
+        {
+            "id": "families",
+            "settlement_id": settlement["id"],
+            "name": "Children and elders",
+            "tags": ["children", "elders"],
+            "count": 3,
+            "morale": 50,
+            "loyalty": 50,
+        },
+    ]
+    original_total = sum(cohort["count"] for cohort in cohorts)
+
+    created = reevaluate_settlement_cohort_templates(
+        world,
+        settlement,
+        cohorts,
+        day=7,
+    )
+
+    assert {"Farmers", "Teachers", "Students"} <= {
+        cohort["name"] for cohort in created
+    }
+    assert all(cohort["count"] >= 1 for cohort in cohorts)
+    assert sum(cohort["count"] for cohort in cohorts) == original_total
+    farmers = next(cohort for cohort in cohorts if cohort["name"] == "Farmers")
+    assert farmers["outsider_openness"] == next(
+        template.outsider_openness
+        for template in load_cohorts_content().templates
+        if template.name == "Farmers"
+    )
+
+    world["farms"] = []
+    reevaluate_settlement_cohort_templates(
+        world,
+        settlement,
+        cohorts,
+        day=14,
+    )
+    assert farmers in cohorts
+    assert sum(cohort["count"] for cohort in cohorts) == original_total
 
 
 def test_projection_limits_cohort_count_tags_and_narration_line_length():

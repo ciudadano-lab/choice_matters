@@ -34,6 +34,7 @@ class CohortTagsContent(CohortContentModel):
 class CohortDefaults(CohortContentModel):
     morale: StrictInt = Field(ge=0, le=100)
     loyalty: StrictInt = Field(ge=0, le=100)
+    outsider_openness: StrictInt = Field(ge=0, le=100)
 
 
 class CohortTemplate(CohortContentModel):
@@ -42,6 +43,7 @@ class CohortTemplate(CohortContentModel):
     tags: tuple[str, ...] = Field(min_length=1)
     weight: StrictInt = Field(gt=0)
     minimum_count: StrictInt = Field(default=0, ge=0)
+    outsider_openness: StrictInt = Field(ge=0, le=100)
     location_types: tuple[str, ...] = ()
     district_roles: tuple[str, ...] = ()
     required_asset_collection: Literal["farms", "herds"] | None = None
@@ -71,6 +73,7 @@ class CohortProjectionRules(CohortContentModel):
 class CohortsContent(CohortContentModel):
     defaults: CohortDefaults
     templates: tuple[CohortTemplate, ...] = Field(min_length=1)
+    reevaluate_interval_days: StrictInt = Field(gt=0)
     migration: CohortMigrationRules
     projection: CohortProjectionRules
 

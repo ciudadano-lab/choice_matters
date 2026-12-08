@@ -525,6 +525,14 @@ def test_sweep_covers_every_factor_combination_and_chain_probability():
     rows = build_sweep_rows(library)
 
     assert len(rows) == len(library.actions) * 6 * 2 * 2 * 3 * 2
+    membership_rows = [
+        row for row in rows
+        if row["action_type"] in {"join_settlement", "leave_settlement"}
+    ]
+    assert membership_rows
+    assert all(row["p_interrupt"] == 0 for row in membership_rows)
+    assert all(row["expected_days_between_interrupts"] is None for row in membership_rows)
+
     row = rows[0]
     template = library.templates[library.actions[row["action_type"]]]
     interrupt_step = next(step for step in template.steps if step.interrupt)

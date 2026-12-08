@@ -1,0 +1,13 @@
+{
+  "id": "leave_settlement",
+  "action_type": "leave_settlement",
+  "label": "Leave settlement",
+  "category": "social",
+  "chain_template": "membership_leave_chain",
+  "time_cost": 1,
+  "required_inputs": [],
+  "effects": [],
+  "status": "live",
+  "source": "human",
+  "notes": "Leave the player's active settlement membership voluntarily."
+}

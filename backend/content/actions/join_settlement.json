@@ -1,0 +1,13 @@
+{
+  "id": "join_settlement",
+  "action_type": "join_settlement",
+  "label": "Join settlement",
+  "category": "social",
+  "chain_template": "membership_join_chain",
+  "time_cost": 1,
+  "required_inputs": ["settlement"],
+  "effects": [],
+  "status": "live",
+  "source": "human",
+  "notes": "Request membership; optional offered inventory items are resolved by the engine."
+}

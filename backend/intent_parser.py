@@ -14,6 +14,7 @@ from game_data import TACTICAL_ACTION_TYPES
 from animals_content import load_animals_content
 from crops_content import load_crops_content
 from location_lookup import resolve_cell_target, resolve_location_id
+from membership_system import resolve_settlement_id as resolve_known_settlement_id
 from simulation_engine import StructuredAction
 from world_state import WorldState
 
@@ -46,6 +47,8 @@ class IntentParser:
             "recruit": re.compile(r"\brecruit\b|\bconvince\b", re.IGNORECASE),
             "send_mission": re.compile(r"\bsend\b.*\bplayer\b|\bassign\b.*\bmission\b", re.IGNORECASE),
             "establish_settlement": re.compile(r"\bestablish\b.*\bsettlement\b|\bfound\b.*\bsettlement\b", re.IGNORECASE),
+            "join_settlement": re.compile(r"\bjoin\b", re.IGNORECASE),
+            "leave_settlement": re.compile(r"\bleave\b", re.IGNORECASE),
             "establish_farm": re.compile(
                 r"\b(?:establish|start|create|build)\b.*\bfarm\b"
                 r"|\bplant\b.*\b(?:barley|beans|rice)\b",
@@ -136,7 +139,14 @@ class IntentParser:
                 )
 
             if not matched_builtin:
-                generic_action = self._match_generic_action(clause, clause_lower, actor, normalized, len(actions) + 1)
+                generic_action = self._match_generic_action(
+                    clause,
+                    clause_lower,
+                    actor,
+                    normalized,
+                    len(actions) + 1,
+                    original_text=text,
+                )
                 if generic_action is not None:
                     actions.append(generic_action)
 
@@ -166,11 +176,28 @@ class IntentParser:
         "recruit": {"default_target": "faction_survivors", "needs_location": False, "timeCost": 1, "resourceCost": {"food": 1}, "risks": [], "prerequisites": []},
         "send_mission": {"default_target": "player_2", "needs_location": False, "timeCost": 2, "resourceCost": {"water": 1}, "risks": ["unknown"], "prerequisites": []},
         "establish_settlement": {"default_target": "school", "needs_location": True, "timeCost": 3, "resourceCost": {"food": 2, "water": 1}, "risks": ["exposure"], "prerequisites": ["can_settle"]},
+        "join_settlement": {"default_target": "", "needs_location": False, "timeCost": 1, "resourceCost": {}, "risks": [], "prerequisites": []},
+        "leave_settlement": {"default_target": "current", "needs_location": False, "timeCost": 1, "resourceCost": {}, "risks": [], "prerequisites": []},
     }
 
-    def _match_generic_action(self, clause: str, clause_lower: str, actor: str, world_state: dict[str, Any], next_index: int) -> StructuredAction | None:
+    def _match_generic_action(
+        self,
+        clause: str,
+        clause_lower: str,
+        actor: str,
+        world_state: dict[str, Any],
+        next_index: int,
+        *,
+        original_text: str | None = None,
+    ) -> StructuredAction | None:
         for action_type, config in self._GENERIC_ACTION_CONFIG.items():
             if not self._action_patterns[action_type].search(clause_lower):
+                continue
+            rules_version = world_state.get("foodEconomyVersion", 0)
+            if (
+                action_type in {"join_settlement", "leave_settlement"}
+                and (type(rules_version) is not int or rules_version < 1)
+            ):
                 continue
 
             if action_type == "establish_farm":
@@ -185,12 +212,22 @@ class IntentParser:
                     world_state,
                     config["default_target"],
                 )
+            elif action_type in {"join_settlement", "leave_settlement"}:
+                target = self._extract_membership_target(
+                    clause,
+                    world_state,
+                    config["default_target"],
+                )
             elif action_type == "send_mission":
                 target = self._extract_target_player(clause) or config["default_target"]
             else:
                 target = self._extract_target(clause, default=config["default_target"])
 
             parameters: dict[str, Any] = {"target": target}
+            if action_type == "join_settlement":
+                parameters["offeredItems"] = self._extract_offered_items(
+                    original_text or clause
+                )
             if action_type == "establish_farm":
                 parameters["crop"] = self._extract_farm_crop(clause)
                 size = next(
@@ -380,6 +417,83 @@ class IntentParser:
         if resolve_cell_target(world_state, target) is not None:
             return target
         return target or default
+
+    def _extract_membership_target(
+        self,
+        text: str,
+        world_state: dict[str, Any],
+        default: str,
+    ) -> str:
+        settlements = world_state.get("settlements", [])
+        if isinstance(settlements, dict):
+            records = [
+                {"id": settlement_id, **settlement}
+                for settlement_id, settlement in settlements.items()
+                if isinstance(settlement, dict)
+            ]
+        elif isinstance(settlements, list):
+            records = [item for item in settlements if isinstance(item, dict)]
+        else:
+            records = []
+        locations = world_state.get("locations", [])
+        if isinstance(locations, dict):
+            location_records = [
+                {"id": location_id, **location}
+                for location_id, location in locations.items()
+                if isinstance(location, dict)
+            ]
+        elif isinstance(locations, list):
+            location_records = [item for item in locations if isinstance(item, dict)]
+        else:
+            location_records = []
+        location_names = {
+            str(location.get("id")): location.get("name")
+            for location in location_records
+            if location.get("id") is not None
+        }
+        lowered = text.casefold()
+        matches: list[tuple[int, str]] = []
+        for settlement in records:
+            settlement_id = settlement.get("id")
+            if not isinstance(settlement_id, str):
+                continue
+            location_id = str(
+                settlement.get("location_id", settlement.get("location", ""))
+            )
+            aliases = (
+                settlement_id.replace("_", " "),
+                settlement.get("name"),
+                location_id.replace("_", " "),
+                location_names.get(location_id),
+            )
+            for alias in aliases:
+                if not isinstance(alias, str) or not alias.strip():
+                    continue
+                normalized = alias.strip().casefold()
+                if re.search(rf"\b{re.escape(normalized)}\b", lowered):
+                    matches.append((len(normalized), settlement_id))
+        if not matches:
+            if default == "current":
+                return default
+            return resolve_known_settlement_id(world_state, text) or default
+        matches.sort(key=lambda item: (-item[0], item[1]))
+        return matches[0][1]
+
+    def _extract_offered_items(self, text: str) -> list[str]:
+        match = re.search(
+            r"\b(?:offer|bring|contribute)\s+(.+?)"
+            r"(?:\s+(?:to|when|while)\s+.+)?$",
+            text,
+            re.IGNORECASE,
+        )
+        if match is None:
+            return []
+        offered = match.group(1).strip().rstrip(".!?")
+        return [
+            item.strip()
+            for item in re.split(r"\s*,\s*|\s+and\s+", offered)
+            if item.strip()
+        ]
 
     def _mentions_player_two(self, text: str) -> bool:
         return "player 2" in text.lower() or "player2" in text.lower()

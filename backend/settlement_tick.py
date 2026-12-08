@@ -13,6 +13,7 @@ from cohort_system import (
     initialize_settlement_cohorts,
     migration_preferred_tags,
     reconcile_settlement_cohorts,
+    reevaluate_settlement_cohort_templates,
 )
 from crops_content import load_crops_content
 from farm_system import (
@@ -797,6 +798,14 @@ class SettlementTick:
             established_farms = self._establish_npc_farms(
                 world,
                 settlement,
+                day=day,
+            )
+
+        if self.rules_mode == "current":
+            reevaluate_settlement_cohort_templates(
+                world,
+                settlement,
+                world.cohorts,
                 day=day,
             )
 

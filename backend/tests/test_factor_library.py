@@ -50,6 +50,9 @@ EXPECTED_FACTOR_IDS = {
     "hunting_missing_tools",
     "hunting_countermeasures",
     "hunting_district_danger",
+    "outsider_openness",
+    "offered_needed_items",
+    "remembered_standing",
 }
 EXPECTED_LOG_SOURCES = {
     "location_danger",
@@ -84,6 +87,9 @@ EXPECTED_LOG_SOURCES = {
     "hunting_missing_tools",
     "hunting_countermeasures",
     "hunting_district_danger",
+    "outsider_openness",
+    "offered_needed_items",
+    "remembered_standing",
 }
 
 
@@ -192,23 +198,24 @@ def _record(result, name):
     return next(step for step in result.steps if step.name == name)
 
 
-def test_shipped_content_has_thirty_six_factor_records_and_five_templates():
+def test_shipped_content_has_thirty_nine_factor_records_and_seven_templates():
     library = get_library()
 
     assert {factor.id for factor in library.factors} == EXPECTED_FACTOR_IDS
-    assert len(library.factors) == 36
+    assert len(library.factors) == 39
     assert {factor.log_source or factor.id for factor in library.factors} == EXPECTED_LOG_SOURCES
-    assert len(EXPECTED_LOG_SOURCES) == 32
-    assert len(library.templates) == 5
+    assert len(EXPECTED_LOG_SOURCES) == 35
+    assert len(library.templates) == 7
     assert set(library.templates) == {
         "noticed_chain", "noise_chain", "travel_chain", "attack_chain",
-        "ambient_night_chain",
+        "ambient_night_chain", "membership_join_chain", "membership_leave_chain",
     }
     assert set(library.actions) == {
         "travel", "search", "scavenge", "gather", "build", "reinforce",
         "rest", "communicate", "negotiate", "trade", "recruit", "send_mission",
         "establish_settlement", "defend", "attack", "fortify", "craft_repair",
         "signal", "establish_farm", "establish_herd", "hunt", "slaughter",
+        "join_settlement", "leave_settlement",
     }
 
 

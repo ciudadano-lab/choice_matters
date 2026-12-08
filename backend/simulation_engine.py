@@ -37,6 +37,20 @@ from probability_engine import (
     evaluate_probability_step,
     run_chain,
 )
+from membership_content import load_membership_content
+from membership_system import (
+    active_memberships,
+    apply_rejected_attention,
+    consume_offered_items,
+    credit_offered_items,
+    grant_founder_membership,
+    grant_join_membership,
+    leave_membership,
+    offered_item_names,
+    resolve_settlement_id,
+    set_rejected_join_cooldown,
+    validate_offerings,
+)
 from world_content import load_world_content
 
 BACKEND_DIR = Path(__file__).resolve().parent
@@ -216,6 +230,8 @@ class SimulationEngine:
         "establish_herd",
         "hunt",
         "slaughter",
+        "join_settlement",
+        "leave_settlement",
         "fortify",
         "craft_repair",
         "signal",
@@ -546,14 +562,18 @@ class SimulationEngine:
         if raw_plan_features is None and isinstance(policy, dict):
             raw_plan_features = policy.get("planFeatures")
         plan_features = PlanFeatures.from_untrusted(raw_plan_features)
-        chain = run_chain(
-            state,
-            action,
-            action.parameters.get("seed", self.seed),
-            plan_quality=action.parameters.get("planQuality", DEFAULT_PLAN_QUALITY),
-            plan_features=plan_features,
-            chain_template=action.parameters.get("chainTemplate"),
-            rules=rules,
+        chain = (
+            ChainResult([], None, ZERO_CHANCE, False, None)
+            if action.actionType == "leave_settlement"
+            else run_chain(
+                state,
+                action,
+                action.parameters.get("seed", self.seed),
+                plan_quality=action.parameters.get("planQuality", DEFAULT_PLAN_QUALITY),
+                plan_features=plan_features,
+                chain_template=action.parameters.get("chainTemplate"),
+                rules=rules,
+            )
         )
         hunt_step = None
         if action.actionType == "hunt" and rules == "current":
@@ -625,6 +645,10 @@ class SimulationEngine:
             )
         elif action.actionType == "slaughter":
             result = self._resolve_slaughter(state, action)
+        elif action.actionType == "join_settlement":
+            result = self._resolve_join_settlement(state, action, chain)
+        elif action.actionType == "leave_settlement":
+            result = self._resolve_leave_settlement(state, action)
         else:
             result = self._resolve_establish_settlement(state, action, rng, rules)
             if action.actionType == "establish_settlement":
@@ -968,6 +992,10 @@ class SimulationEngine:
     ) -> str:
         if result.get("physicallyImpossible"):
             return "failure"
+        if action.actionType == "join_settlement":
+            return "success" if result.get("_membershipJoinAccepted") else "failure"
+        if action.actionType == "leave_settlement":
+            return "success"
         if action.actionType == "hunt" and result.get("huntFailed"):
             return "failure"
 
@@ -1024,6 +1052,8 @@ class SimulationEngine:
         action: StructuredAction,
         rules: Literal["legacy", "current"] = "current",
     ) -> str | None:
+        if action.actionType in {"join_settlement", "leave_settlement"}:
+            return self._validate_membership_action(state, action, rules)
         if (
             action.actionType == "establish_settlement"
             and rules == "current"
@@ -1065,6 +1095,67 @@ class SimulationEngine:
             if isinstance(name, str) and name.casefold() == entity_name.casefold():
                 return None
         return f"Player {owner} has no known {entity_type} named {entity_name}."
+
+    def _validate_membership_action(
+        self,
+        state: dict[str, Any],
+        action: StructuredAction,
+        rules: Literal["legacy", "current"],
+    ) -> str | None:
+        if rules != "current":
+            return "Settlement membership actions require current rules."
+        player = self._get_player(state, action.actor)
+        if player is None:
+            return f"No player exists with id {action.actor}."
+        day = int(state.get("currentDay", 1))
+
+        if action.actionType == "join_settlement":
+            settlement_id = resolve_settlement_id(state, action.target)
+            settlement = self._get_settlement(state, settlement_id)
+            if settlement_id is None or settlement is None:
+                return f"No known settlement by that name: {action.target!r}."
+            memberships = player.get("memberships", {})
+            membership = (
+                memberships.get(settlement_id)
+                if isinstance(memberships, dict)
+                else None
+            )
+            if isinstance(membership, dict):
+                rejected_until = membership.get("rejected_until_day")
+                if type(rejected_until) is int and day < rejected_until:
+                    return (
+                        f"The settlement will consider another request on day "
+                        f"{rejected_until}."
+                    )
+                if membership.get("status") == "member":
+                    return "You are already a member of this settlement."
+            active = active_memberships(player)
+            if len(active) >= load_membership_content().max_memberships:
+                return "You already belong to the maximum number of settlements."
+
+            role_tags = action.parameters.get(
+                "roleTags",
+                action.parameters.get("role_tags", []),
+            )
+            if not isinstance(role_tags, list) or any(
+                not isinstance(tag, str) or not tag.strip()
+                for tag in role_tags
+            ):
+                return "roleTags must be a list of non-empty strings."
+            return validate_offerings(state, action, player, settlement)
+
+        settlement_id = self._membership_target(state, player, action.target)
+        if settlement_id is None:
+            return "You are not an active member of the targeted settlement."
+        memberships = player.get("memberships")
+        membership = (
+            memberships.get(settlement_id, {})
+            if isinstance(memberships, dict)
+            else {}
+        )
+        if not isinstance(membership, dict) or membership.get("status") != "member":
+            return "You are not an active member of the targeted settlement."
+        return None
 
     def _validate_free_cell_founding(
         self,
@@ -2052,7 +2143,8 @@ class SimulationEngine:
                 population,
                 load_world_content().settlements,
             )
-            existing["founderId"] = existing.get("founderId", action.actor)
+            if not existing.get("founderId"):
+                existing["founderId"] = action.actor
             settlement_record = existing
         else:
             population = 3 + (rng % 8)
@@ -2079,6 +2171,15 @@ class SimulationEngine:
                 settlement_record,
                 cohorts,
             )
+            if settlement_record.get("founderId") == action.actor:
+                player = self._get_player(state, action.actor)
+                if player is not None:
+                    grant_founder_membership(
+                        state,
+                        player,
+                        settlement_record,
+                        day=int(state.get("currentDay", 1)),
+                    )
         sync_settlement_locations(state)
 
         return {
@@ -2197,6 +2298,14 @@ class SimulationEngine:
         if not isinstance(cohorts, list):
             raise ValueError("World cohorts must be a list.")
         initialize_settlement_cohorts(state, settlement, cohorts)
+        player = self._get_player(state, action.actor)
+        if player is not None:
+            grant_founder_membership(
+                state,
+                player,
+                settlement,
+                day=day,
+            )
         sync_settlement_locations(state)
         information_layer = InformationLayer()
         information_layer.discover_location(
@@ -2252,6 +2361,174 @@ class SimulationEngine:
             "settlementLocationId": location_id,
             "_applyFoundationGrantAfterCosts": True,
         }
+
+    def _resolve_join_settlement(
+        self,
+        state: dict[str, Any],
+        action: StructuredAction,
+        chain: ChainResult,
+    ) -> dict[str, Any]:
+        settlement_id = resolve_settlement_id(state, action.target)
+        player = self._get_player(state, action.actor)
+        settlement = self._get_settlement(state, settlement_id)
+        if settlement_id is None or player is None or settlement is None:
+            raise ValueError("Validated settlement join lost its target or player.")
+        acceptance = next(
+            (step for step in chain.steps if step.name == "join_acceptance"),
+            None,
+        )
+        if acceptance is None:
+            raise ValueError("The settlement join chain has no join_acceptance step.")
+
+        day = int(state.get("currentDay", 1))
+        if acceptance.triggered:
+            offered_items = consume_offered_items(player, action)
+            credited = credit_offered_items(settlement, offered_items)
+            role_tags = action.parameters.get(
+                "roleTags",
+                action.parameters.get("role_tags", []),
+            )
+            membership = grant_join_membership(
+                state,
+                player,
+                settlement_id,
+                day=day,
+                role_tags=role_tags,
+            )
+            return {
+                "timeConsumed": action.timeCost,
+                "resourceChanges": {},
+                "playerStatusChanges": [],
+                "locationChanges": [],
+                "encounterProbability": 0.0,
+                "factionRelationshipChanges": [],
+                "informationDiscovered": [{
+                    "id": f"membership_{action.actionId}",
+                    "content": (
+                        f"Membership in {settlement.get('name', settlement_id)} "
+                        f"was accepted at standing {membership['standing']}/100."
+                    ),
+                }],
+                "worldEventsTriggered": [{
+                    "type": "settlement_membership",
+                    "outcome": "accepted",
+                    "settlementId": settlement_id,
+                    "membershipId": membership["id"],
+                    "standing": membership["standing"],
+                    "offeredItems": offered_items,
+                    "creditedResources": credited,
+                }],
+                "_membershipJoinAccepted": True,
+            }
+
+        cooldown_until = set_rejected_join_cooldown(
+            player,
+            settlement_id,
+            current_day=day,
+        )
+        attention_delta = apply_rejected_attention(settlement, action.actor)
+        offered_items = offered_item_names(action)
+        item_text = (
+            f" The offered items ({', '.join(offered_items)}) were returned."
+            if offered_items
+            else ""
+        )
+        return {
+            "timeConsumed": action.timeCost,
+            "resourceChanges": {},
+            "playerStatusChanges": [],
+            "locationChanges": [],
+            "encounterProbability": 0.0,
+            "factionRelationshipChanges": [],
+            "informationDiscovered": [{
+                "id": f"membership_{action.actionId}",
+                "content": (
+                    f"{settlement.get('name', settlement_id)} declined the offer."
+                    f"{item_text}"
+                ),
+            }],
+            "worldEventsTriggered": [{
+                "type": "settlement_membership",
+                "outcome": "rejected",
+                "settlementId": settlement_id,
+                "offeredItemsReturned": offered_items,
+                "cooldownUntilDay": cooldown_until,
+                "attentionDelta": attention_delta,
+            }],
+            "_membershipJoinAccepted": False,
+        }
+
+    def _resolve_leave_settlement(
+        self,
+        state: dict[str, Any],
+        action: StructuredAction,
+    ) -> dict[str, Any]:
+        player = self._get_player(state, action.actor)
+        settlement_id = self._membership_target(state, player, action.target)
+        if player is None or settlement_id is None:
+            raise ValueError("Validated settlement leave lost its membership.")
+        if not leave_membership(
+            player,
+            settlement_id,
+            day=int(state.get("currentDay", 1)),
+        ):
+            raise ValueError("Validated settlement membership is no longer active.")
+        settlement = self._get_settlement(state, settlement_id)
+        name = settlement.get("name", settlement_id) if settlement else settlement_id
+        return {
+            "timeConsumed": action.timeCost,
+            "resourceChanges": {},
+            "playerStatusChanges": [],
+            "locationChanges": [],
+            "encounterProbability": 0.0,
+            "factionRelationshipChanges": [],
+            "informationDiscovered": [{
+                "id": f"membership_{action.actionId}",
+                "content": f"You left your membership in {name}. Your standing is remembered.",
+            }],
+            "worldEventsTriggered": [{
+                "type": "settlement_membership",
+                "outcome": "left",
+                "settlementId": settlement_id,
+            }],
+            "_membershipJoinAccepted": False,
+        }
+
+    def _get_settlement(
+        self,
+        state: dict[str, Any],
+        settlement_id: str | None,
+    ) -> dict[str, Any] | None:
+        if settlement_id is None:
+            return None
+        settlements = state.get("settlements", [])
+        if isinstance(settlements, dict):
+            settlement = settlements.get(settlement_id)
+            return settlement if isinstance(settlement, dict) else None
+        if isinstance(settlements, list):
+            return next(
+                (
+                    item
+                    for item in settlements
+                    if isinstance(item, dict)
+                    and item.get("id") == settlement_id
+                ),
+                None,
+            )
+        return None
+
+    def _membership_target(
+        self,
+        state: dict[str, Any],
+        player: dict[str, Any] | None,
+        target: str,
+    ) -> str | None:
+        if player is None:
+            return None
+        if target.strip().casefold() in {"", "current", "my settlement"}:
+            memberships = active_memberships(player)
+            return memberships[0][0] if memberships else None
+        return resolve_settlement_id(state, target)
 
     def _attach_founded_site_to_roads(
         self,

@@ -135,6 +135,41 @@ def test_parser_coverage_matches_current_tactical_taxonomy():
     assert set(parser._GENERIC_ACTION_CONFIG) | set(parser._SPECIAL_ACTION_TYPES) == set(TACTICAL_ACTION_TYPES)
 
 
+def test_current_membership_intents_resolve_settlement_and_offer_items():
+    world = build_world_state().to_dict()
+    world["foodEconomyVersion"] = 1
+    world["settlements"] = [{
+        "id": "settlement_westwood",
+        "name": "Westwood Haven",
+        "location_id": "school",
+    }]
+
+    parsed = IntentParser().parse(
+        "Join Westwood Haven and offer medical supplies.",
+        actor="player_1",
+        world_state=world,
+    )
+
+    assert parsed.error is None
+    assert len(parsed.actions) == 1
+    assert parsed.actions[0].actionType == "join_settlement"
+    assert parsed.actions[0].target == "settlement_westwood"
+    assert parsed.actions[0].parameters["offeredItems"] == ["medical supplies"]
+
+
+def test_legacy_membership_intents_are_not_enabled():
+    world = build_world_state().to_dict()
+
+    parsed = IntentParser().parse(
+        "Join Westwood Haven.",
+        actor="player_1",
+        world_state=world,
+    )
+
+    assert parsed.actions == []
+    assert parsed.error == "I couldn't understand that command."
+
+
 @pytest.mark.parametrize("command, expected_type", [
     ("Travel to the school.", "travel"),
     ("Search the pharmacy.", "search"),

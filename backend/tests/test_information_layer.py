@@ -678,3 +678,48 @@ def test_location_actions_progress_settlement_discovery():
         target="camp",
     )
     assert world.playerKnownWorld["players"]["player_1"]["settlements"]["settlement_test"] == "known"
+
+
+def test_client_state_never_exposes_another_players_memberships():
+    from main import build_client_state
+
+    room = {
+        "players": {
+            "1": {"facts": {"name": "One"}},
+            "2": {"facts": {"name": "Two"}},
+        },
+        "world_state": {
+            "players": [
+                {
+                    "id": "player_1",
+                    "memberships": {
+                        "settlement_private": {
+                            "standing": 92,
+                            "status": "member",
+                        }
+                    },
+                },
+                {
+                    "id": "player_2",
+                    "memberships": {
+                        "settlement_other": {
+                            "standing": 51,
+                            "status": "member",
+                        }
+                    },
+                },
+            ],
+            "locations": [],
+            "settlements": [],
+            "factions": [],
+        },
+    }
+
+    player_two_state = build_client_state(room, 2)
+    projected_players = player_two_state["world_state"]["players"]
+    player_one = next(item for item in projected_players if item["id"] == "player_1")
+    player_two = next(item for item in projected_players if item["id"] == "player_2")
+
+    assert "memberships" not in player_one
+    assert player_two["memberships"]["settlement_other"]["standing"] == 51
+    assert "memberships" not in player_two_state["players"]["1"]

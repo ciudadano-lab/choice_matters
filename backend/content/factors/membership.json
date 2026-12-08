@@ -1,0 +1,75 @@
+[
+  {
+    "id": "outsider_openness",
+    "order": 10,
+    "label": "Cohort openness",
+    "category": "membership",
+    "kind": "situation",
+    "role": "modifier",
+    "applies_to": {
+      "step_kinds": ["gate"],
+      "chains": ["membership_join_chain"]
+    },
+    "calc": {
+      "type": "linear",
+      "input": "membership.outsider_openness_delta",
+      "per_unit": 0.004,
+      "unit_size": 1,
+      "floor": false
+    },
+    "cap": 0.2,
+    "explanation": "More open cohorts are more likely to accept a newcomer.",
+    "status": "live",
+    "source": "human",
+    "rules": ["current"]
+  },
+  {
+    "id": "offered_needed_items",
+    "order": 20,
+    "label": "Useful offered items",
+    "category": "membership",
+    "kind": "situation",
+    "role": "modifier",
+    "applies_to": {
+      "step_kinds": ["gate"],
+      "chains": ["membership_join_chain"]
+    },
+    "calc": {
+      "type": "linear",
+      "input": "membership.offer_need_match_count",
+      "per_unit": 0.08,
+      "unit_size": 1,
+      "floor": true,
+      "max_units": 3
+    },
+    "cap": 0.24,
+    "explanation": "Items that answer a settlement need improve the offer.",
+    "status": "live",
+    "source": "human",
+    "rules": ["current"]
+  },
+  {
+    "id": "remembered_standing",
+    "order": 30,
+    "label": "Remembered standing",
+    "category": "membership",
+    "kind": "situation",
+    "role": "modifier",
+    "applies_to": {
+      "step_kinds": ["gate"],
+      "chains": ["membership_join_chain"]
+    },
+    "calc": {
+      "type": "linear",
+      "input": "membership.previous_standing_delta",
+      "per_unit": 0.003,
+      "unit_size": 1,
+      "floor": false
+    },
+    "cap": 0.15,
+    "explanation": "A remembered relationship helps or hurts a returning member's request.",
+    "status": "live",
+    "source": "human",
+    "rules": ["current"]
+  }
+]

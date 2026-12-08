@@ -1,0 +1,19 @@
+{
+  "max_memberships": 1,
+  "join_cooldown_days": 7,
+  "standing_min": 0,
+  "standing_max": 100,
+  "neutral_standing": 50,
+  "founder_standing": 80,
+  "joiner_standing": 50,
+  "rejected_attention_delta": 1,
+  "attention_cap": 100,
+  "offerings": {
+    "food": {"resource": "food", "amount": 5},
+    "water": {"resource": "water", "amount": 5},
+    "building materials": {"resource": "building_materials", "amount": 3},
+    "building_materials": {"resource": "building_materials", "amount": 3},
+    "medical supplies": {"resource": "medical_supplies", "amount": 2},
+    "medical_supplies": {"resource": "medical_supplies", "amount": 2}
+  }
+}

@@ -2545,6 +2545,8 @@ def _interrupt_probability(
     action_type: str,
 ) -> float:
     interrupt_steps = [step for step in template.steps if step.interrupt]
+    if not interrupt_steps:
+        return 0.0
     if len(interrupt_steps) != 1:
         raise ValueError(
             f"Action {action_type!r} template must have exactly one interrupt step; "
@@ -2636,7 +2638,9 @@ def build_sweep_rows(library: FactorLibrary | None = None) -> list[dict[str, Any
                                     encounter_steps[0]["chance"] if encounter_steps else 0.0
                                 ),
                                 "p_interrupt": p_interrupt,
-                                "expected_days_between_interrupts": 1.0 / p_interrupt,
+                                "expected_days_between_interrupts": (
+                                    1.0 / p_interrupt if p_interrupt > 0 else None
+                                ),
                             })
     rows.sort(key=lambda row: (
         row["action_type"],
@@ -2670,7 +2674,10 @@ def _print_pivot(
                 and item["plan_quality"] == plan_quality
                 and item["stealth"] is False
             )
-            values.append(f"{row['expected_days_between_interrupts']:8.2f}")
+            wait_days = row["expected_days_between_interrupts"]
+            values.append(
+                f"{wait_days:8.2f}" if wait_days is not None else f"{'n/a':>8}"
+            )
         print(f"{action_type:<12} " + " ".join(values))
 
 
@@ -2689,7 +2696,10 @@ def _print_search_plan_pivot(rows: list[dict[str, Any]]) -> None:
                 and item["plan_quality"] == plan_quality
                 and item["stealth"] is False
             )
-            values.append(f"{row['expected_days_between_interrupts']:8.2f}")
+            wait_days = row["expected_days_between_interrupts"]
+            values.append(
+                f"{wait_days:8.2f}" if wait_days is not None else f"{'n/a':>8}"
+            )
         print(f"{danger:>6}  " + "  ".join(values))
 
 
@@ -2767,7 +2777,9 @@ def build_plan_sweep_rows(
                 "danger_level": danger,
                 "scenario": scenario,
                 "p_interrupt": p_interrupt,
-                "expected_days_between_interrupts": 1.0 / p_interrupt,
+                "expected_days_between_interrupts": (
+                    1.0 / p_interrupt if p_interrupt > 0 else None
+                ),
             })
     return rows
 
@@ -2784,7 +2796,10 @@ def _print_plan_feature_pivot(rows: list[dict[str, Any]]) -> None:
                 and item["danger_level"] == danger
                 and item["scenario"] == scenario
             )
-            values.append(f"{row['expected_days_between_interrupts']:8.2f}")
+            wait_days = row["expected_days_between_interrupts"]
+            values.append(
+                f"{wait_days:8.2f}" if wait_days is not None else f"{'n/a':>8}"
+            )
         print(f"{danger:>6}  " + "  ".join(values))
 
 

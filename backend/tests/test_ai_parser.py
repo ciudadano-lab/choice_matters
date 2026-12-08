@@ -65,6 +65,72 @@ def test_policy_action_type_is_normalized_before_validation():
     assert action.actionType == "diplomatic_stance"
 
 
+def test_membership_actions_are_offered_only_for_current_rules():
+    room_state = fresh_room_state(seed=404)
+    prompt = _build_ai_action_parse_prompt(
+        1,
+        "player_1",
+        room_state,
+        "Join Cedar Settlement and offer two canned food items",
+    )
+    assert "join_settlement|leave_settlement" in prompt
+    assert "parameters.offeredItems" in prompt
+    assert "The engine decides acceptance" in prompt
+
+    legacy_room = copy.deepcopy(room_state)
+    legacy_room["world_state"]["foodEconomyVersion"] = 0
+    legacy_prompt = _build_ai_action_parse_prompt(
+        1,
+        "player_1",
+        legacy_room,
+        "Join Cedar Settlement",
+    )
+    assert "join_settlement" not in legacy_prompt
+    assert "leave_settlement" not in legacy_prompt
+
+
+def test_membership_payload_is_current_only_and_bound_to_the_acting_player():
+    payload = {
+        "actionId": "join-cedar",
+        "actionType": "join_settlement",
+        "actor": "player_1",
+        "target": "settlement_cedar",
+        "parameters": {
+            "offeredItems": [" canned food "],
+            "roleTags": ["farmer"],
+            "ignored": "not passed through",
+        },
+        "timeCost": 1,
+        "resourceCost": {},
+    }
+
+    legacy_action, legacy_error = _build_action_from_payload(payload)
+    assert legacy_action is None
+    assert legacy_error == "Player-facing actions must use a strategic policy category."
+
+    action, error = _build_action_from_payload(
+        payload,
+        allow_membership_actions=True,
+        expected_actor_id="player_1",
+    )
+    assert error is None
+    assert action is not None
+    assert action.actionType == "join_settlement"
+    assert action.actor == "player_1"
+    assert action.parameters == {
+        "offeredItems": ["canned food"],
+        "roleTags": ["farmer"],
+    }
+
+    mismatched, mismatch_error = _build_action_from_payload(
+        {**payload, "actor": "player_2"},
+        allow_membership_actions=True,
+        expected_actor_id="player_1",
+    )
+    assert mismatched is None
+    assert mismatch_error == "Membership action actor must match the current player."
+
+
 def test_policy_narration_prompt_uses_strategic_period_context():
     room_state = fresh_room_state(seed=404)
     room_state["strategicPeriodOutcome"] = {
@@ -361,6 +427,45 @@ def test_system_prompt_includes_recent_world_developments():
     assert "RECENT WORLD DEVELOPMENTS:" in prompt
     assert "Scavengers seized the old rail yard." in prompt
     assert "The clinic is now ringed by patrols." in prompt
+
+
+def test_current_prompt_includes_only_the_acting_players_membership_summary():
+    room_state = fresh_room_state(seed=414)
+    world = room_state["world_state"]
+    settlement = world["settlements"][0]
+    settlement_id = settlement["id"]
+    world["players"][0]["memberships"] = {
+        settlement_id: {
+            "id": "membership_player_1",
+            "standing": 83,
+            "status": "member",
+        }
+    }
+    world["players"][1]["memberships"] = {
+        settlement_id: {
+            "id": "membership_player_2",
+            "standing": 12,
+            "status": "member",
+        }
+    }
+
+    player_one_prompt = build_system_prompt(1, room_state)
+    player_two_prompt = build_system_prompt(2, room_state)
+
+    assert (
+        f"Settlement membership: {settlement['name']} (standing 83/100)."
+        in player_one_prompt
+    )
+    assert "standing 12/100" not in player_one_prompt
+    assert (
+        f"Settlement membership: {settlement['name']} (standing 12/100)."
+        in player_two_prompt
+    )
+    assert player_one_prompt.count("Settlement membership:") == 1
+
+    world["foodEconomyVersion"] = 0
+    legacy_prompt = build_system_prompt(1, room_state)
+    assert "Settlement membership:" not in legacy_prompt
 
 
 def test_system_prompt_biases_toward_synthesis_across_accumulated_context():

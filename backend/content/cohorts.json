@@ -1,8 +1,10 @@
 {
   "defaults": {
     "morale": 50,
-    "loyalty": 50
+    "loyalty": 50,
+    "outsider_openness": 50
   },
+  "reevaluate_interval_days": 7,
   "templates": [
     {
       "id": "general_workers",
@@ -10,6 +12,7 @@
       "tags": ["workers"],
       "weight": 50,
       "minimum_count": 1,
+      "outsider_openness": 50,
       "location_types": [],
       "district_roles": []
     },
@@ -19,6 +22,7 @@
       "tags": ["children", "elders"],
       "weight": 20,
       "minimum_count": 1,
+      "outsider_openness": 50,
       "location_types": [],
       "district_roles": []
     },
@@ -27,6 +31,8 @@
       "name": "Miners",
       "tags": ["mining", "mechanical", "tunnelling"],
       "weight": 45,
+      "minimum_count": 1,
+      "outsider_openness": 35,
       "location_types": ["mine"],
       "district_roles": ["mining"]
     },
@@ -35,6 +41,8 @@
       "name": "Teachers",
       "tags": ["education", "teaching"],
       "weight": 20,
+      "minimum_count": 1,
+      "outsider_openness": 60,
       "location_types": ["school"],
       "district_roles": ["education"]
     },
@@ -43,6 +51,8 @@
       "name": "Students",
       "tags": ["students", "education"],
       "weight": 35,
+      "minimum_count": 1,
+      "outsider_openness": 60,
       "location_types": ["school"],
       "district_roles": ["education"]
     },
@@ -51,6 +61,8 @@
       "name": "Farmers",
       "tags": ["farmers", "farming"],
       "weight": 40,
+      "minimum_count": 1,
+      "outsider_openness": 55,
       "location_types": [],
       "district_roles": [],
       "required_asset_collection": "farms"

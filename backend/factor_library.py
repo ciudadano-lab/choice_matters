@@ -774,6 +774,30 @@ def _input_living_player_count(
     return living_count
 
 
+def _input_membership_previous_standing_delta(
+    state: dict[str, Any], action: Any, ctx: InputContext
+) -> int | None:
+    from membership_system import previous_standing_delta
+
+    return previous_standing_delta(state, action)
+
+
+def _input_membership_outsider_openness_delta(
+    state: dict[str, Any], action: Any, ctx: InputContext
+) -> int | None:
+    from membership_system import outsider_openness_delta
+
+    return outsider_openness_delta(state, action)
+
+
+def _input_membership_offer_need_match_count(
+    state: dict[str, Any], action: Any, ctx: InputContext
+) -> int | None:
+    from membership_system import matching_offer_need_count
+
+    return matching_offer_need_count(state, action)
+
+
 INPUT_REGISTRY: Mapping[str, InputFunction] = MappingProxyType({
     "location.dangerLevel": _input_location_danger,
     "district.dangerLevel": _input_district_danger,
@@ -801,6 +825,9 @@ INPUT_REGISTRY: Mapping[str, InputFunction] = MappingProxyType({
     "actor.active_status_effect_count": _input_active_status_effect_count,
     "actor.companion_count": _input_companion_count,
     "world.living_player_count": _input_living_player_count,
+    "membership.previous_standing_delta": _input_membership_previous_standing_delta,
+    "membership.outsider_openness_delta": _input_membership_outsider_openness_delta,
+    "membership.offer_need_match_count": _input_membership_offer_need_match_count,
 })
 _NUMERIC_INPUTS = frozenset({
     "location.dangerLevel",
@@ -815,6 +842,9 @@ _NUMERIC_INPUTS = frozenset({
     "actor.active_status_effect_count",
     "actor.companion_count",
     "world.living_player_count",
+    "membership.previous_standing_delta",
+    "membership.outsider_openness_delta",
+    "membership.offer_need_match_count",
     "plan.known_location_ratio",
     "plan.unknown_location_ratio",
     "plan.owned_item_ratio",

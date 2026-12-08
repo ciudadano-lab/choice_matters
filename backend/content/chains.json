@@ -65,6 +65,28 @@
         }
       ]
     },
+    "membership_join_chain": {
+      "steps": [
+        {
+          "name": "join_acceptance",
+          "kind": "gate",
+          "base": 0.4,
+          "interrupt": false,
+          "requires": null
+        }
+      ]
+    },
+    "membership_leave_chain": {
+      "steps": [
+        {
+          "name": "leave_action",
+          "kind": "gate",
+          "base": 0.5,
+          "interrupt": false,
+          "requires": null
+        }
+      ]
+    },
     "ambient_night_chain": {
       "steps": [
       {
