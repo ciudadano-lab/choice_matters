@@ -67,6 +67,130 @@
     {
       "id": "trades",
       "meaning": "People with practical hands-on crafts and repair skills."
+    },
+    {
+      "id": "seeds",
+      "meaning": "People skilled in selecting, preserving, or developing seeds."
+    },
+    {
+      "id": "extraction",
+      "meaning": "People skilled in extracting usable raw materials."
+    },
+    {
+      "id": "safety",
+      "meaning": "People responsible for identifying and preventing workplace hazards."
+    },
+    {
+      "id": "technical_education",
+      "meaning": "People who teach technical subjects and applied sciences."
+    },
+    {
+      "id": "technical_studies",
+      "meaning": "People learning technical subjects and applied sciences."
+    },
+    {
+      "id": "apprenticeship",
+      "meaning": "People learning practical trades through supervised work."
+    },
+    {
+      "id": "engineering",
+      "meaning": "People who design, maintain, or repair technical systems and machinery."
+    },
+    {
+      "id": "power_systems",
+      "meaning": "People skilled in electrical generation and power infrastructure."
+    },
+    {
+      "id": "machinery",
+      "meaning": "People skilled in maintaining and repairing mechanical equipment."
+    },
+    {
+      "id": "water_systems",
+      "meaning": "People skilled in water distribution, pumping, and purification systems."
+    },
+    {
+      "id": "medical",
+      "meaning": "People with medical knowledge or healthcare skills."
+    },
+    {
+      "id": "healthcare",
+      "meaning": "People involved in providing medical treatment and maintaining public health."
+    },
+    {
+      "id": "emergency_care",
+      "meaning": "People trained to respond to urgent injuries and medical emergencies."
+    },
+    {
+      "id": "general_medicine",
+      "meaning": "People trained to diagnose and treat common illnesses and conditions."
+    },
+    {
+      "id": "infectious_disease",
+      "meaning": "People who monitor and control infectious diseases and outbreaks."
+    },
+    {
+      "id": "construction",
+      "meaning": "People skilled in building and maintaining physical structures."
+    },
+    {
+      "id": "structural_work",
+      "meaning": "People skilled in constructing reinforced and durable structures."
+    },
+    {
+      "id": "infrastructure_repair",
+      "meaning": "People who repair essential settlement infrastructure."
+    },
+    {
+      "id": "carpentry",
+      "meaning": "People skilled in woodworking and wooden construction."
+    },
+    {
+      "id": "security",
+      "meaning": "People responsible for protecting settlements, residents, and infrastructure."
+    },
+    {
+      "id": "perimeter_security",
+      "meaning": "People who defend settlement boundaries and defensive positions."
+    },
+    {
+      "id": "reconnaissance",
+      "meaning": "People trained to observe, investigate, and gather intelligence."
+    },
+    {
+      "id": "patrols",
+      "meaning": "People who regularly patrol and secure areas or routes."
+    },
+    {
+      "id": "trade",
+      "meaning": "People involved in exchanging goods, resources, or information."
+    },
+    {
+      "id": "trade_networks",
+      "meaning": "People who establish and maintain trade relationships and routes."
+    },
+    {
+      "id": "resource_exchange",
+      "meaning": "People who negotiate the exchange of essential goods and supplies."
+    },
+    {
+      "id": "information_brokering",
+      "meaning": "People who acquire and exchange useful information and intelligence."
+    },
+    {
+      "id": "scavenging",
+      "meaning": "People who recover useful materials and supplies from abandoned locations."
+    },
+    {
+      "id": "urban_scavenging",
+      "meaning": "People who recover supplies from abandoned urban buildings."
+    },
+    {
+      "id": "industrial_salvage",
+      "meaning": "People who recover machinery, metals, and components from industrial sites."
+    },
+    {
+      "id": "ruin_exploration",
+      "meaning": "People experienced in exploring dangerous abandoned facilities."
     }
   ]
 }
