@@ -9,7 +9,7 @@ from economy import get_yield_for_location
 from animals_content import load_animals_content
 from animals_system import herd_daily_food, recover_district_wildlife
 from calendar_data import calendar_for_day, load_calendar
-from cohort_dynamics import update_cohort_morale
+from cohort_dynamics import update_cohort_grievances, update_cohort_mood
 from cohort_system import (
     initialize_settlement_cohorts,
     migration_preferred_tags,
@@ -377,7 +377,7 @@ class SettlementTick:
             )
 
         if self.rules_mode == "current":
-            update_cohort_morale(
+            driver_targets = update_cohort_mood(
                 settlement_cohorts,
                 self._cohort_morale_metrics(
                     world,
@@ -385,6 +385,11 @@ class SettlementTick:
                     day=day,
                     farm_food=farm_food,
                 ),
+            )
+            update_cohort_grievances(
+                settlement_cohorts,
+                driver_targets,
+                day=day,
             )
 
         weekly_changes: dict[str, Any] = {}

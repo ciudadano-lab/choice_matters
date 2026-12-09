@@ -495,6 +495,17 @@ def test_client_state_exposes_only_known_settlement_cohort_summaries():
                 "tags": ["farming", "unknown_custom_tag"],
                 "count": 10,
                 "morale": 65,
+                "grievances": [{
+                    "kind": "food_shortage",
+                    "since_day": 4,
+                    "severity": 2,
+                }],
+                "demands": [{
+                    "kind": "food_shortage",
+                    "resource": "food",
+                    "amount": 10,
+                    "since_day": 4,
+                }],
             },
             {
                 "id": "hidden_cohort",
@@ -520,6 +531,7 @@ def test_client_state_exposes_only_known_settlement_cohort_summaries():
     known_client = build_client_state(room, 1)["world_state"]
     unknown_client = build_client_state(room, 2)["world_state"]
     known_summary = known_client["settlements"][0]["cohortSummary"]
+    known_settlement = known_client["settlements"][0]
 
     assert "cohorts" not in known_client
     assert "cohorts" not in unknown_client
@@ -529,6 +541,11 @@ def test_client_state_exposes_only_known_settlement_cohort_summaries():
         "tags": ["farming", "unknown_custom_tag"],
     }]
     assert known_summary["overallMorale"] == 65
+    assert known_settlement["cohortGrievanceSummaryLine"] == (
+        "Farmers: Food shortage (severity 2)."
+    )
+    assert "grievances" not in known_settlement
+    assert "demands" not in known_settlement
     assert unknown_client["settlements"] == []
 
 

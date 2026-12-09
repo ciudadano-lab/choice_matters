@@ -604,6 +604,21 @@ def test_narration_context_has_a_capped_cohort_summary_for_known_settlements():
             "tags": [f"tag_{tag}" for tag in range(8)],
             "count": 10 - index,
             "morale": 70,
+            "grievances": (
+                [{"kind": "food_shortage", "since_day": 1, "severity": 3}]
+                if index == 0
+                else []
+            ),
+            "demands": (
+                [{
+                    "kind": "food_shortage",
+                    "resource": "food",
+                    "amount": 10,
+                    "since_day": 1,
+                }]
+                if index == 0
+                else []
+            ),
         }
         for index in range(5)
     ]
@@ -639,9 +654,16 @@ def test_narration_context_has_a_capped_cohort_summary_for_known_settlements():
         line for line in world_block.splitlines() if "Cohorts:" in line
     )
     summary_text = cohort_line[cohort_line.index("Cohorts:"):]
+    grievance_line = next(
+        line for line in world_block.splitlines()
+        if "Food shortage" in line
+    )
 
     assert len(summary_text) <= load_cohorts_content().projection.narration_max_length
     assert "\n" not in cohort_line
+    assert "severity 3" in grievance_line
+    assert "since_day" not in world_block
+    assert "amount" not in world_block
 
 
 def test_merge_state_validates_thread_links_and_keeps_old_threads_unchanged():

@@ -4,6 +4,7 @@ import hashlib
 import json
 from typing import Any
 
+from cohort_dynamics_content import load_cohort_dynamics_content
 from cohorts_content import CohortTemplate, load_cohorts_content
 
 
@@ -483,6 +484,69 @@ def cohort_summary_line(summary: dict[str, Any]) -> str:
     maximum = load_cohorts_content().projection.narration_max_length
     if len(text) > maximum:
         return text[: max(0, maximum - 3)].rstrip() + "..."
+    return text
+
+
+def cohort_grievance_summary_line(
+    cohorts: Any,
+    settlement_id: str,
+) -> str | None:
+    if not isinstance(cohorts, list):
+        return None
+    content = load_cohort_dynamics_content()
+    labels = {
+        kind.id: kind.label
+        for kind in content.grievances.kinds
+    }
+    candidates: list[tuple[int, str, str, int, str]] = []
+    for cohort in cohorts:
+        if (
+            not isinstance(cohort, dict)
+            or str(cohort.get("settlement_id", "")) != settlement_id
+        ):
+            continue
+        count = max(0, _integer(cohort.get("count"), 0))
+        if count <= 0:
+            continue
+        grievance_records = cohort.get("grievances", [])
+        if not isinstance(grievance_records, list):
+            continue
+        open_grievances = [
+            grievance
+            for grievance in grievance_records
+            if isinstance(grievance, dict)
+            and isinstance(grievance.get("kind"), str)
+            and grievance["kind"] in labels
+        ]
+        if not open_grievances:
+            continue
+        grievance = sorted(
+            open_grievances,
+            key=lambda item: (
+                -max(1, min(3, _integer(item.get("severity"), 1))),
+                str(item["kind"]),
+            ),
+        )[0]
+        cohort_id = str(cohort.get("id", ""))
+        cohort_name = " ".join(
+            str(cohort.get("name", "Residents")).split()
+        )
+        severity = max(1, min(3, _integer(grievance.get("severity"), 1)))
+        candidates.append((
+            -count,
+            cohort_id,
+            cohort_name,
+            severity,
+            labels[str(grievance["kind"])],
+        ))
+    if not candidates:
+        return None
+
+    _, _, cohort_name, severity, label = min(candidates)
+    text = f"{cohort_name}: {label} (severity {severity})."
+    maximum = content.grievances.summary_max_length
+    if len(text) > maximum:
+        return text[: maximum - 3].rstrip() + "..."
     return text
 
 

@@ -30,6 +30,61 @@ class MoraleThreshold(CohortDynamicsModel):
     target: StrictInt = Field(ge=0, le=100)
 
 
+class GrievanceDemand(CohortDynamicsModel):
+    resource: Literal[
+        "food",
+        "water",
+        "building_materials",
+        "medical_supplies",
+    ] | None
+    amount: StrictInt | None = Field(default=None, gt=0)
+
+
+class GrievanceKind(CohortDynamicsModel):
+    id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    label: str = Field(min_length=1)
+    driver: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    demand: GrievanceDemand | None = None
+
+
+class SeverityThreshold(CohortDynamicsModel):
+    days: StrictInt = Field(gt=0)
+    severity: StrictInt = Field(ge=2, le=3)
+
+
+class GrievanceRules(CohortDynamicsModel):
+    low_morale_threshold: StrictInt = Field(ge=0, le=100)
+    days_before_grievance: StrictInt = Field(gt=0)
+    driver_target_trigger_max: StrictInt = Field(ge=0, le=100)
+    driver_target_recovery_min: StrictInt = Field(ge=0, le=100)
+    days_to_resolve: StrictInt = Field(gt=0)
+    max_grievances_per_cohort: StrictInt = Field(gt=0)
+    max_demands_per_cohort: StrictInt = Field(gt=0)
+    severity_thresholds: tuple[SeverityThreshold, ...] = ()
+    summary_max_length: StrictInt = Field(ge=3)
+    kinds: tuple[GrievanceKind, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_rules(self) -> GrievanceRules:
+        kind_ids = [kind.id for kind in self.kinds]
+        if len(kind_ids) != len(set(kind_ids)):
+            raise ValueError("Grievance kind ids must be unique.")
+        days = [threshold.days for threshold in self.severity_thresholds]
+        severities = [
+            threshold.severity
+            for threshold in self.severity_thresholds
+        ]
+        if days != sorted(set(days)):
+            raise ValueError("Grievance severity days must increase.")
+        if severities != sorted(set(severities)):
+            raise ValueError("Grievance severity levels must increase.")
+        if self.driver_target_recovery_min < self.driver_target_trigger_max:
+            raise ValueError(
+                "Driver recovery target must not be below its trigger target."
+            )
+        return self
+
+
 class MoraleDriver(CohortDynamicsModel):
     id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
     metric: Literal[
@@ -79,13 +134,30 @@ class CohortDynamicsContent(CohortDynamicsModel):
     base_target: StrictInt = Field(ge=0, le=100)
     base_weight: StrictInt = Field(gt=0)
     daily_morale_step: StrictInt = Field(gt=0)
+    daily_loyalty_step: StrictInt = Field(gt=0)
     drivers: tuple[MoraleDriver, ...] = Field(min_length=1)
+    grievances: GrievanceRules
 
     @model_validator(mode="after")
-    def validate_driver_ids(self) -> CohortDynamicsContent:
+    def validate_ids_and_references(self) -> CohortDynamicsContent:
         ids = [driver.id for driver in self.drivers]
         if len(ids) != len(set(ids)):
             raise ValueError("Morale driver ids must be unique.")
+        if self.daily_loyalty_step >= self.daily_morale_step:
+            raise ValueError(
+                "Daily loyalty step must be slower than daily morale step."
+            )
+        driver_ids = set(ids)
+        unknown_drivers = sorted({
+            kind.driver
+            for kind in self.grievances.kinds
+            if kind.driver not in driver_ids
+        })
+        if unknown_drivers:
+            raise ValueError(
+                "Grievance kinds reference unknown morale drivers: "
+                f"{', '.join(unknown_drivers)}."
+            )
         return self
 
 

@@ -1232,6 +1232,8 @@ def _build_ai_narration_prompt(player_num: int, room_state: dict, action: Struct
         )
         if isinstance(item.get("cohortSummaryLine"), str):
             settlement_lines.append(f"  {item['cohortSummaryLine']}")
+        if isinstance(item.get("cohortGrievanceSummaryLine"), str):
+            settlement_lines.append(f"  {item['cohortGrievanceSummaryLine']}")
     npc_lines = [
         f"- {item['name']} [{item['id']}] (role: {item['role']}; status: {item['status']})"
         for item in known_world["npcs"]

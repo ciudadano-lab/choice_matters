@@ -2,6 +2,7 @@
   "base_target": 50,
   "base_weight": 1,
   "daily_morale_step": 2,
+  "daily_loyalty_step": 1,
   "drivers": [
     {
       "id": "population_capacity",
@@ -89,5 +90,57 @@
         {"value": 10, "target": 75}
       ]
     }
-  ]
+  ],
+  "grievances": {
+    "low_morale_threshold": 40,
+    "days_before_grievance": 5,
+    "driver_target_trigger_max": 40,
+    "driver_target_recovery_min": 60,
+    "days_to_resolve": 5,
+    "max_grievances_per_cohort": 3,
+    "max_demands_per_cohort": 3,
+    "severity_thresholds": [
+      {"days": 14, "severity": 2},
+      {"days": 28, "severity": 3}
+    ],
+    "summary_max_length": 120,
+    "kinds": [
+      {
+        "id": "food_shortage",
+        "label": "Food shortage",
+        "driver": "farmer_food_security",
+        "demand": {"resource": "food", "amount": 10}
+      },
+      {
+        "id": "poor_farm_coverage",
+        "label": "Poor farm coverage",
+        "driver": "farmer_farm_coverage",
+        "demand": {"resource": "food", "amount": 5}
+      },
+      {
+        "id": "unsafe_conditions",
+        "label": "Unsafe conditions",
+        "driver": "guard_defense",
+        "demand": {"resource": "building_materials", "amount": 4}
+      },
+      {
+        "id": "overcrowding",
+        "label": "Overcrowding",
+        "driver": "population_capacity",
+        "demand": null
+      },
+      {
+        "id": "no_medical_care",
+        "label": "Lack of medical care",
+        "driver": "medic_supplies",
+        "demand": {"resource": "medical_supplies", "amount": 3}
+      },
+      {
+        "id": "neglect",
+        "label": "Neglect of essential repairs",
+        "driver": "builder_materials",
+        "demand": {"resource": "building_materials", "amount": 4}
+      }
+    ]
+  }
 }

@@ -12,7 +12,11 @@ if str(BACKEND_DIR) not in sys.path:
 from world_state import WorldState
 from location_lookup import resolve_location_id
 from world_content import load_world_content
-from cohort_system import cohort_projection_summary, cohort_summary_line
+from cohort_system import (
+    cohort_grievance_summary_line,
+    cohort_projection_summary,
+    cohort_summary_line,
+)
 
 
 class InformationLayer:
@@ -536,6 +540,12 @@ class InformationLayer:
             if summary is not None:
                 settlement["cohortSummary"] = summary
                 settlement["cohortSummaryLine"] = cohort_summary_line(summary)
+            grievance_line = cohort_grievance_summary_line(
+                state.get("cohorts", []),
+                settlement["id"],
+            )
+            if grievance_line is not None:
+                settlement["cohortGrievanceSummaryLine"] = grievance_line
         locations = known_world.get("locations", [])
         if isinstance(locations, list):
             locations = list(locations)
