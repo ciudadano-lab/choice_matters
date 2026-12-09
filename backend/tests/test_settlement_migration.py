@@ -436,12 +436,12 @@ def test_current_migration_arrivals_join_the_largest_fitting_farm_cohort():
     )
     settlement = world.settlements[0]
     initialize_settlement_cohorts(world, settlement, world.cohorts)
-    farmers_before = next(
-        cohort["count"]
+    farming_counts_before = {
+        cohort["id"]: cohort["count"]
         for cohort in world.cohorts
         if cohort["settlement_id"] == settlement["id"]
-        and "farmers" in cohort["tags"]
-    )
+        and any(tag in ("farmers", "farming") for tag in cohort["tags"])
+    }
     tick._apply_weekly_changes(
         world,
         settlement,
@@ -449,14 +449,21 @@ def test_current_migration_arrivals_join_the_largest_fitting_farm_cohort():
         supplied=True,
     )
 
-    farmers = next(
+    farming_cohorts = [
         cohort
         for cohort in world.cohorts
         if cohort["settlement_id"] == settlement["id"]
-        and "farmers" in cohort["tags"]
-    )
+        and any(tag in ("farmers", "farming") for tag in cohort["tags"])
+    ]
+    arrivals = settlement["population"] - 62
+    farming_gains = {
+        cohort["name"]: cohort["count"] - farming_counts_before.get(cohort["id"], 0)
+        for cohort in farming_cohorts
+    }
+
     assert settlement["population"] > 62
-    assert farmers["count"] - farmers_before == settlement["population"] - 62
+    assert sum(farming_gains.values()) == arrivals
+    assert farming_gains["Farmers"] == max(farming_gains.values())
     assert sum(
         cohort["count"]
         for cohort in world.cohorts

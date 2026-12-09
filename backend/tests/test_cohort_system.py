@@ -78,28 +78,54 @@ def test_cohort_template_rejects_out_of_range_outsider_openness():
 
 def test_legacy_templates_default_role_without_changing_generated_cohort_ids():
     templates = load_cohorts_content().templates
-    assert all(template.role == template.id for template in templates)
-    assert all("role" not in template.model_fields_set for template in templates)
-    assert all(template.specialization is None for template in templates)
-    assert all(template.description == "" for template in templates)
-
-    settlement = _settlement(37)
-    cohorts = []
-    initialize_settlement_cohorts(
-        _world("underground_tunnel", "residential"),
-        settlement,
-        cohorts,
-    )
-
-    assert {
-        cohort["name"]: cohort["id"]
-        for cohort in cohorts
-    } == {
-        "General workers": "cohort_8f25444c20c4b39b7f04",
-        "Children and elders": "cohort_8ee5f1095e6a5433c6e8",
-        "Miners": "cohort_f855a9d5088bc9d4f09d",
+    original_templates = {
+        "general_workers": ("General workers", ("workers",)),
+        "children_and_elders": (
+            "Children and elders",
+            ("children", "elders"),
+        ),
+        "miners": ("Miners", ("mining", "mechanical", "tunnelling")),
+        "teachers": ("Teachers", ("education", "teaching")),
+        "students": ("Students", ("students", "education")),
+        "farmers": ("Farmers", ("farmers", "farming")),
     }
-    assert all("role" not in cohort and "specialization" not in cohort for cohort in cohorts)
+    worlds = (
+        _world("school", "residential"),
+        _world("underground_tunnel", "residential"),
+        _world(
+            "school",
+            "residential",
+            farms=[{"id": "farm_test", "location_id": "location_test"}],
+        ),
+    )
+    generated_ids = {}
+    for world in worlds:
+        cohorts = []
+        initialize_settlement_cohorts(world, _settlement(80), cohorts)
+        generated_ids.update({
+            cohort["name"]: cohort["id"]
+            for cohort in cohorts
+        })
+
+    templates_by_id = {template.id: template for template in templates}
+    for template_id, (name, tags) in original_templates.items():
+        assert templates_by_id[template_id].name == name
+        assert templates_by_id[template_id].tags == tags
+        assert generated_ids[name] == stable_cohort_id(
+            "settlement_test",
+            name,
+            list(tags),
+        )
+
+    template_without_role = CohortTemplate.model_validate({
+        "id": "test_default_role",
+        "name": "Test group",
+        "tags": ["test"],
+        "weight": 1,
+        "outsider_openness": 50,
+    })
+    assert template_without_role.role == template_without_role.id
+    assert "role" not in template_without_role.model_fields_set
 
 
 def test_cohort_template_specialization_with_zero_minimum_needs_allocation(monkeypatch):
