@@ -9,69 +9,216 @@
     {
       "id": "general_workers",
       "name": "General workers",
-      "tags": ["workers"],
+      "tags": [
+        "workers"
+      ],
       "weight": 50,
       "minimum_count": 1,
       "outsider_openness": 50,
       "location_types": [],
-      "district_roles": []
+      "district_roles": [],
+      "role": "general_labour",
+      "specialization": null,
+      "description": "Unskilled and semi-skilled hands who do whatever the settlement needs."
     },
     {
       "id": "children_and_elders",
       "name": "Children and elders",
-      "tags": ["children", "elders"],
+      "tags": [
+        "children",
+        "elders"
+      ],
       "weight": 20,
       "minimum_count": 1,
       "outsider_openness": 50,
       "location_types": [],
-      "district_roles": []
+      "district_roles": [],
+      "role": "dependents",
+      "specialization": null,
+      "description": "Those too young or too old for hard labour; they keep memory and tradition alive."
     },
     {
       "id": "miners",
       "name": "Miners",
-      "tags": ["mining", "mechanical", "tunnelling"],
+      "tags": [
+        "mining",
+        "mechanical",
+        "tunnelling"
+      ],
       "weight": 45,
       "minimum_count": 1,
       "outsider_openness": 35,
-      "location_types": ["underground_tunnel"],
-      "district_roles": []
+      "location_types": [
+        "underground_tunnel"
+      ],
+      "district_roles": [],
+      "role": "miners",
+      "specialization": null,
+      "description": "Diggers and haulers who work underground."
     },
     {
       "id": "teachers",
       "name": "Teachers",
-      "tags": ["education", "teaching"],
+      "tags": [
+        "education",
+        "teaching"
+      ],
       "weight": 20,
       "minimum_count": 1,
       "outsider_openness": 60,
-      "location_types": ["school"],
-      "district_roles": []
+      "location_types": [
+        "school"
+      ],
+      "district_roles": [],
+      "role": "teachers",
+      "specialization": null,
+      "description": "Adults who pass on skills and knowledge."
     },
     {
       "id": "students",
       "name": "Students",
-      "tags": ["students", "education"],
+      "tags": [
+        "students",
+        "education"
+      ],
       "weight": 35,
       "minimum_count": 1,
       "outsider_openness": 60,
-      "location_types": ["school"],
-      "district_roles": []
+      "location_types": [
+        "school"
+      ],
+      "district_roles": [],
+      "role": "students",
+      "specialization": null,
+      "description": "Young people learning skills and trades."
     },
     {
       "id": "farmers",
       "name": "Farmers",
-      "tags": ["farmers", "farming"],
+      "tags": [
+        "farmers",
+        "farming"
+      ],
       "weight": 40,
       "minimum_count": 1,
       "outsider_openness": 55,
       "location_types": [],
       "district_roles": [],
+      "required_asset_collection": "farms",
+      "role": "farmers",
+      "specialization": null,
+      "description": "Growers who work the settlement's fields."
+    },
+    {
+      "id": "farmers_soil_management",
+      "role": "farmers",
+      "specialization": "soil_management",
+      "name": "Soil farmers",
+      "tags": [
+        "farmers",
+        "farming",
+        "soil"
+      ],
+      "weight": 12,
+      "minimum_count": 0,
+      "outsider_openness": 55,
+      "description": "Farmers who read the land and know how to keep soil rich and fertile.",
+      "location_types": [],
+      "district_roles": [],
       "required_asset_collection": "farms"
+    },
+    {
+      "id": "farmers_irrigation",
+      "role": "farmers",
+      "specialization": "irrigation",
+      "name": "Irrigation farmers",
+      "tags": [
+        "farmers",
+        "farming",
+        "irrigation"
+      ],
+      "weight": 8,
+      "minimum_count": 0,
+      "outsider_openness": 50,
+      "description": "Farmers who dig channels and manage water to keep crops growing through dry spells.",
+      "location_types": [],
+      "district_roles": [],
+      "required_asset_collection": "farms"
+    },
+    {
+      "id": "miners_tunnelling",
+      "role": "miners",
+      "specialization": "tunnelling",
+      "name": "Tunnel diggers",
+      "tags": [
+        "mining",
+        "mechanical",
+        "tunnelling",
+        "excavation"
+      ],
+      "weight": 15,
+      "minimum_count": 0,
+      "outsider_openness": 35,
+      "description": "Miners who dig and shore up tunnels safely.",
+      "location_types": [
+        "underground_tunnel"
+      ],
+      "district_roles": []
+    },
+    {
+      "id": "miners_ore_assessment",
+      "role": "miners",
+      "specialization": "ore_assessment",
+      "name": "Ore assessors",
+      "tags": [
+        "mining",
+        "geology",
+        "assessment"
+      ],
+      "weight": 8,
+      "minimum_count": 0,
+      "outsider_openness": 35,
+      "description": "Miners who judge what a rock face holds and where to dig.",
+      "location_types": [
+        "underground_tunnel"
+      ],
+      "district_roles": []
+    },
+    {
+      "id": "teachers_practical_skills",
+      "role": "teachers",
+      "specialization": "practical_skills",
+      "name": "Trade instructors",
+      "tags": [
+        "education",
+        "teaching",
+        "trades"
+      ],
+      "weight": 8,
+      "minimum_count": 0,
+      "outsider_openness": 60,
+      "description": "Teachers who train others in hands-on crafts and repairs.",
+      "location_types": [
+        "school"
+      ],
+      "district_roles": []
     }
   ],
   "migration": {
     "asset_preferences": [
-      {"asset_collection": "farms", "tags": ["farmers", "farming"]},
-      {"asset_collection": "herds", "tags": ["workers"]}
+      {
+        "asset_collection": "farms",
+        "tags": [
+          "farmers",
+          "farming"
+        ]
+      },
+      {
+        "asset_collection": "herds",
+        "tags": [
+          "workers"
+        ]
+      }
     ],
     "tie_break": "sha256"
   },
