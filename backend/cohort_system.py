@@ -131,11 +131,21 @@ def initialize_settlement_cohorts(
     world_state: Any,
     settlement: dict[str, Any],
     cohorts: list[dict[str, Any]],
+    *,
+    settlement_cohorts: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     settlement_id = str(settlement.get("id", ""))
-    existing = _settlement_cohorts(cohorts, settlement_id)
+    existing = (
+        settlement_cohorts
+        if settlement_cohorts is not None
+        else _settlement_cohorts(cohorts, settlement_id)
+    )
     if existing:
-        reconcile_settlement_cohorts(settlement, cohorts)
+        reconcile_settlement_cohorts(
+            settlement,
+            cohorts,
+            cohort_records=existing,
+        )
         return existing
 
     content = load_cohorts_content()
@@ -181,7 +191,11 @@ def initialize_settlement_cohorts(
         if record["count"] > 0:
             cohorts.append(record)
             records.append(record)
-    reconcile_settlement_cohorts(settlement, cohorts)
+    reconcile_settlement_cohorts(
+        settlement,
+        cohorts,
+        cohort_records=records,
+    )
     return records
 
 
@@ -191,13 +205,18 @@ def reevaluate_settlement_cohort_templates(
     cohorts: list[dict[str, Any]],
     *,
     day: int,
+    settlement_cohorts: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     content = load_cohorts_content()
     if day % content.reevaluate_interval_days != 0:
         return []
 
     settlement_id = str(settlement.get("id", ""))
-    existing = _settlement_cohorts(cohorts, settlement_id)
+    existing = (
+        settlement_cohorts
+        if settlement_cohorts is not None
+        else _settlement_cohorts(cohorts, settlement_id)
+    )
     identities = {
         (
             " ".join(str(cohort.get("name", "")).casefold().split()),
@@ -294,13 +313,18 @@ def reconcile_settlement_cohorts(
     settlement: dict[str, Any],
     cohorts: list[dict[str, Any]],
     *,
+    cohort_records: list[dict[str, Any]] | None = None,
     arrivals: int = 0,
     preferred_tags: tuple[str, ...] = (),
     arrival_key: str = "",
     seed: int = 0,
 ) -> None:
     settlement_id = str(settlement.get("id", ""))
-    records = _settlement_cohorts(cohorts, settlement_id)
+    records = (
+        cohort_records
+        if cohort_records is not None
+        else _settlement_cohorts(cohorts, settlement_id)
+    )
     if not records:
         return
 
@@ -346,14 +370,23 @@ def reconcile_settlement_cohorts(
                 + arrival_allocations.get(str(cohort.get("id", "")), 0)
             )
 
+    empty_records = [
+        cohort
+        for cohort in records
+        if _integer(cohort.get("count"), 0) <= 0
+    ]
+    if not empty_records:
+        return
+    empty_record_ids = {id(cohort) for cohort in empty_records}
     cohorts[:] = [
         cohort
         for cohort in cohorts
-        if not (
-            isinstance(cohort, dict)
-            and str(cohort.get("settlement_id", "")) == settlement_id
-            and _integer(cohort.get("count"), 0) <= 0
-        )
+        if id(cohort) not in empty_record_ids
+    ]
+    records[:] = [
+        cohort
+        for cohort in records
+        if id(cohort) not in empty_record_ids
     ]
 
 

@@ -9,6 +9,7 @@ from economy import get_yield_for_location
 from animals_content import load_animals_content
 from animals_system import herd_daily_food, recover_district_wildlife
 from calendar_data import calendar_for_day, load_calendar
+from cohort_dynamics import update_cohort_morale
 from cohort_system import (
     initialize_settlement_cohorts,
     migration_preferred_tags,
@@ -44,6 +45,21 @@ _RECOVERY_STATUS = {
     "stable": "stable",
     "growing": "growing",
 }
+
+
+def _group_cohorts_by_settlement(
+    cohorts: list[dict[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    ordered_cohorts = sorted(
+        (cohort for cohort in cohorts if isinstance(cohort, dict)),
+        key=lambda cohort: str(cohort.get("id", "")),
+    )
+    for cohort in ordered_cohorts:
+        settlement_id = str(cohort.get("settlement_id", ""))
+        if settlement_id:
+            grouped.setdefault(settlement_id, []).append(cohort)
+    return grouped
 
 
 class SettlementTick:
@@ -82,6 +98,11 @@ class SettlementTick:
         day_start = first_day if first_day is not None else world.currentDay + 1
         for day in range(day_start, day_start + days):
             event_count = 0
+            cohorts_by_settlement = (
+                _group_cohorts_by_settlement(world.cohorts)
+                if self.rules_mode == "current"
+                else None
+            )
             if self.rules_mode == "current":
                 recover_district_wildlife(world.cityLayout)
             for settlement in sorted(
@@ -90,7 +111,12 @@ class SettlementTick:
             ):
                 before_needs = set(settlement.get("needs", []))
                 before_status = settlement.get("status")
-                reasons = self._tick_settlement(world, settlement, day)
+                reasons = self._tick_settlement(
+                    world,
+                    settlement,
+                    day,
+                    cohorts_by_settlement=cohorts_by_settlement,
+                )
                 needs_changed = before_needs != set(settlement.get("needs", []))
                 status_changed = before_status != settlement.get("status")
                 weekly = day % self.rules.weekly.interval_days == 0
@@ -191,13 +217,26 @@ class SettlementTick:
         world: WorldState,
         settlement: dict[str, Any],
         day: int,
+        *,
+        cohorts_by_settlement: dict[str, list[dict[str, Any]]] | None = None,
     ) -> dict[str, Any]:
+        settlement_cohorts: list[dict[str, Any]] = []
         if self.rules_mode == "current":
-            initialize_settlement_cohorts(
+            settlement_id = str(settlement.get("id", ""))
+            settlement_cohorts = initialize_settlement_cohorts(
                 world,
                 settlement,
                 world.cohorts,
+                settlement_cohorts=(
+                    cohorts_by_settlement.get(settlement_id, [])
+                    if cohorts_by_settlement is not None
+                    else None
+                ),
             )
+            if cohorts_by_settlement is not None:
+                cohorts_by_settlement[settlement_id] = (
+                    settlement_cohorts
+                )
         before_stores = copy.deepcopy(settlement["stores"])
         self._decay_player_attention(settlement)
         population_before = max(0, self._int_value(settlement.get("population"), 0))
@@ -331,7 +370,22 @@ class SettlementTick:
             self.rules_mode == "current"
             and settlement["population"] != population_before
         ):
-            reconcile_settlement_cohorts(settlement, world.cohorts)
+            reconcile_settlement_cohorts(
+                settlement,
+                world.cohorts,
+                cohort_records=settlement_cohorts,
+            )
+
+        if self.rules_mode == "current":
+            update_cohort_morale(
+                settlement_cohorts,
+                self._cohort_morale_metrics(
+                    world,
+                    settlement,
+                    day=day,
+                    farm_food=farm_food,
+                ),
+            )
 
         weekly_changes: dict[str, Any] = {}
         if day % self.rules.weekly.interval_days == 0:
@@ -340,6 +394,7 @@ class SettlementTick:
                 settlement,
                 day=day,
                 supplied=supplied,
+                settlement_cohorts=settlement_cohorts,
             )
 
         settlement["tier"] = settlement_tier(
@@ -372,6 +427,74 @@ class SettlementTick:
                 "reason": status_reasons,
             },
             "weekly": weekly_changes,
+        }
+
+    def _cohort_morale_metrics(
+        self,
+        world: WorldState,
+        settlement: dict[str, Any],
+        *,
+        day: int,
+        farm_food: int,
+    ) -> dict[str, int]:
+        population = max(0, self._int_value(settlement.get("population"), 0))
+        population_units = (
+            population + self.rules.daily.population_unit - 1
+        ) // self.rules.daily.population_unit
+        food_need = (
+            population_units
+            * self.rules.daily.consumption_per_unit.get("food", 0)
+        )
+        stores = settlement.get("stores")
+        if not isinstance(stores, dict):
+            raise ValueError("Settlement stores must be a mapping.")
+        food = max(0, self._int_value(stores.get("food"), 0))
+        food_security_days = food // food_need if food_need else 0
+        farm_coverage_percent = (
+            max(0, farm_food) * 100 // food_need
+            if food_need
+            else 0
+        )
+
+        tier = settlement_tier(population, self.content.settlements)
+        tier_rule = next(
+            rule
+            for rule in self.content.settlements.tiers
+            if rule.tier == tier
+        )
+        tier_cap = tier_rule.max_population or self.rules.weekly.population_cap
+        population_capacity_percent = (
+            population * 100 // tier_cap
+            if tier_cap
+            else 0
+        )
+
+        settlement_id = str(settlement.get("id", ""))
+        last_event_day = max(
+            (
+                self._int_value(event.get("day"), 0)
+                for event in world.internalEvents
+                if isinstance(event, dict)
+                and event.get("settlementId") == settlement_id
+            ),
+            default=0,
+        )
+        days_since_last_event = max(
+            0,
+            day - last_event_day if last_event_day else day,
+        )
+        return {
+            "food_security_days": food_security_days,
+            "population_capacity_percent": population_capacity_percent,
+            "unrest": max(0, self._int_value(settlement.get("unrest"), 0)),
+            "medical_supplies": max(0, self._int_value(stores.get("medical_supplies"), 0)),
+            "defense": max(0, self._int_value(settlement.get("defense"), 0)),
+            "farm_coverage_percent": farm_coverage_percent,
+            "building_materials": max(
+                0,
+                self._int_value(stores.get("building_materials"), 0),
+            ),
+            "days_since_last_event": days_since_last_event,
         }
 
     def _harvest_farms(
@@ -727,12 +850,14 @@ class SettlementTick:
         *,
         day: int,
         supplied: bool,
+        settlement_cohorts: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         if self.rules_mode == "current":
-            initialize_settlement_cohorts(
+            settlement_cohorts = initialize_settlement_cohorts(
                 world,
                 settlement,
                 world.cohorts,
+                settlement_cohorts=settlement_cohorts,
             )
         before_population = self._int_value(settlement.get("population"), 0)
         before_defense = self._int_value(settlement.get("defense"), 0)
@@ -784,6 +909,7 @@ class SettlementTick:
             reconcile_settlement_cohorts(
                 settlement,
                 world.cohorts,
+                cohort_records=settlement_cohorts,
                 arrivals=arrivals,
                 preferred_tags=migration_preferred_tags(world, settlement),
                 arrival_key=str(day),
@@ -807,6 +933,7 @@ class SettlementTick:
                 settlement,
                 world.cohorts,
                 day=day,
+                settlement_cohorts=settlement_cohorts,
             )
 
         defense_delta = (

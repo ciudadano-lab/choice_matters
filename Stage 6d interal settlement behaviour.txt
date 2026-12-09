@@ -1,0 +1,57 @@
+STAGE 6D — Cohort morale, grievances and demands, settlement unrest events, cohort-derived factor inputs
+Current rules only. Legacy rules and the golden test must not change.
+
+GOAL
+Cohorts stop being static labels. Their mood responds to conditions in the settlement, they can develop grievances and demands, and when unrest builds the settlement can have rare, deterministic events (a slowdown, a protest, a riot, a wave of departures). The engine owns every number, and the LLM only narrates. All thresholds, rates and event definitions live in content JSON.
+
+PART A — Cohort mood dynamics (content/cohort_dynamics.json, validated by a new cohort_dynamics_content.py)
+A1. Cohort morale and loyalty already exist (default 50). Each daily settlement tick, move each cohort's morale toward a target by a content-defined rate (integer steps, clamped 0-100). The target comes from "drivers" defined in content. A driver has an id, a settlement metric (food security in days, population against tier cap, settlement unrest, medical_supplies store, defense, farm coverage, building_materials store, days since last event), the tags that care about it (open strings matching cohort tags; an empty list means every cohort), a direction, thresholds, and a weight. Examples: farmers care about food security and farm coverage; guards care about defense; medics care about medical supplies; builders care about building materials; everyone cares a little about overcrowding.
+A2. Loyalty moves slowly: it follows morale with a lag and a content-defined rate. It is used later as a stability input.
+A3. Do all of this with integer math and sorted iteration. Group cohorts by settlement once per tick (do not rescan the full cohort list per settlement).
+
+PART B — Grievances and demands
+B1. When a cohort's morale stays below a content threshold for N consecutive days, add a grievance to cohort["grievances"] (the field already exists and is empty). A grievance is { "kind": <id from content>, "since_day": int, "severity": 1-3 }. Grievance kinds come from content (for example food_shortage, unsafe_conditions, overcrowding, no_medical_care, neglect) with an id, a label, and the driver that causes it. Cap grievances per cohort with a content value. Resolve a grievance (remove it) when its driver has recovered for M days.
+B2. A grievance can produce a demand in cohort["demands"]: { "kind", "resource" (nullable), "amount" (nullable), "since_day" }. Which grievance kinds create which demands is in content. A demand closes automatically when the grievance resolves. Cap demands per cohort.
+B3. Both are internal state. Do not put them in the client state. The narration line and the known-settlement summary may mention, in one short line, the most severe open grievance of the biggest affected cohort (keep the existing 160-character cap behaviour for the cohort line, and give this new line its own cap from content).
+
+PART C — Unrest linkage
+C1. Do NOT replace the existing settlement unrest mechanics. Add a weekly "cohort unrest pressure": a population-weighted measure of how unhappy the cohorts are, converted by content weights into a capped delta that is applied to settlement["unrest"] (and a smaller reverse effect when cohorts are very content). The cap per week is in content.
+C2. The existing acceptance behaviour of world_sim must not degrade. Run the world_sim acceptance report before and after, and report the difference. A baseline world must not start rioting.
+
+PART D — Unrest events (content/unrest_events.json, validated)
+D1. A content-defined list of event types, each with: id, label, trigger (settlement unrest threshold and/or a required grievance kind and minimum affected population share), base_chance per weekly check (small), cooldown_days, an optional required cohort tag (so a "miners' strike" needs a miners cohort and a "guard desertion" needs guards), and effects. Provide at least these five: work_slowdown, protest, strike, riot, departures.
+D2. Effects use existing effect types or small new ones in the same result schema: change_settlement_stat (morale, unrest, defense), change_resource on the settlement stores, and an emigration amount that reduces population through the same path starvation emigration uses so the cohort reconcile function still keeps counts equal to population. A work_slowdown/strike effect is a temporary multiplier on that settlement's NPC farm planting and food output for D days, stored as a dated modifier on the settlement. Define the modifier in content and apply it where those calculations already happen. Expire it automatically.
+D3. Check events once per week in the weekly settlement tick. The roll is the existing sha256 hash roll from seed, settlement id, event id and day, so it is reproducible and lockstep-safe. At most one unrest event per settlement per week. Respect the cooldown.
+D4. Events are recorded in the world event history through the existing retention caps (do not add unbounded lists). An event reduces the grievance severity of the cohort involved only through content-defined consequences (for example a riot sets that cohort's morale up a little because they vented; a strike leaves it unchanged).
+D5. Players must be able to learn of an event only if they know the settlement (the same known-level rule as cohort summaries).
+
+PART E — Cohort-derived factor inputs
+E1. Add a generic way to define named cohort metrics in content (in cohorts.json under "metrics": id, tags, measure: "share" | "count" | "average_morale"), for example guard_share (tags guards), medic_share, builder_share. Register a factor input for each metric as "settlement.cohort_metric.<id>" in the factor library INPUT_REGISTRY, generated from content when the registry is built, so adding a metric needs no Python change. Where the registry is a frozen mapping, build it once at import from content and keep it deterministic.
+E2. Add one live example factor, cohort_demand_fit, in content/factors/membership.json for membership_join_chain: when an offered item satisfies the resource of an open demand in the target settlement's cohorts, the join chance rises by a content-defined amount (capped). Add a membership input for it the same way the existing ones are done.
+E3. Other cohort metrics are only registered here and will be used in later stages (conflict, defense, extraction). Do not wire them to other chains in this stage.
+
+CAUTIONS
+- Everything is gated on rules == "current". Legacy output must be byte-identical and the golden test must pass unchanged.
+- Determinism: no random module, no time, no iteration over unordered sets or dicts when order affects results, sort by id. No state that depends on which player acted first (lockstep must still work).
+- Old rooms must load: missing grievances/demands/modifiers are treated as empty. Do not rewrite stored cohorts just to backfill. Cohort ids must not change.
+- The population invariant (sum of cohort counts == settlement population) must hold after every event, including emigration and departures.
+- Performance: the harness runs 1000 days x 3 seeds x several settlements. Keep per-day cost near-linear and report the world_sim runtime before and after.
+- Pacing: events must be rare in a healthy baseline and still happen under stress. Put the target rates in your report.
+- Do not touch the frontend. Do not add numbers or thresholds in Python. Validate content (unique ids, known tags only from cohort_tags.json, known settlement stats, positive thresholds) and fail loudly on bad content.
+- No named NPCs in this stage (that is 6E).
+
+TESTS
+1. Mood: a settlement with food shortage lowers farmer morale faster than guard morale; recovery raises it back; integer clamps hold.
+2. Grievance created after N low days, capped, and resolved after recovery. Demand opens and closes with it.
+3. Cohort unrest pressure raises settlement unrest within the weekly cap; contented cohorts lower it a little.
+4. Each of the five event types: trigger conditions, cooldown, required cohort tag, deterministic outcome (same inputs give the same result twice), at most one per week.
+5. Departures/emigration events keep the cohort sum equal to population.
+6. Work slowdown modifier reduces NPC farm planting/food output for its duration and expires.
+7. Metrics: each content metric registers a factor input; guard_share, medic_share and builder_share compute correctly; a bad metric definition is rejected.
+8. cohort_demand_fit raises join chance only for an item that matches an open demand, within its cap.
+9. Projection: the client sees no grievances or demands; known settlements show only the one-line summary under its cap; unknown settlements show nothing.
+10. Legacy rules create no grievances, events or modifiers; golden test unchanged.
+11. Old room without these fields loads and runs a current-rules day.
+12. 1000-day, 3-seed world_sim: cohort counts equal population every day; no settlement collapses sooner than before the change; report event counts per type per seed.
+
+When you finish, report: files changed, content keys added, the target event rates and what you measured, the world_sim before/after (abandonment days, tier crossings, runtime), test counts, the full suite result, and anything you chose differently from this prompt and why.

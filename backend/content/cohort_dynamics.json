@@ -1,0 +1,93 @@
+{
+  "base_target": 50,
+  "base_weight": 1,
+  "daily_morale_step": 2,
+  "drivers": [
+    {
+      "id": "population_capacity",
+      "metric": "population_capacity_percent",
+      "tags": [],
+      "direction": "lower_is_better",
+      "weight": 1,
+      "thresholds": [
+        {"value": 60, "target": 75},
+        {"value": 80, "target": 60},
+        {"value": 95, "target": 40},
+        {"value": 100, "target": 25}
+      ]
+    },
+    {
+      "id": "settlement_unrest",
+      "metric": "unrest",
+      "tags": [],
+      "direction": "lower_is_better",
+      "weight": 1,
+      "thresholds": [
+        {"value": 20, "target": 75},
+        {"value": 40, "target": 60},
+        {"value": 60, "target": 40},
+        {"value": 80, "target": 20}
+      ]
+    },
+    {
+      "id": "farmer_food_security",
+      "metric": "food_security_days",
+      "tags": ["farmers", "farming"],
+      "direction": "higher_is_better",
+      "weight": 4,
+      "thresholds": [
+        {"value": 2, "target": 20},
+        {"value": 7, "target": 45},
+        {"value": 14, "target": 70}
+      ]
+    },
+    {
+      "id": "farmer_farm_coverage",
+      "metric": "farm_coverage_percent",
+      "tags": ["farmers", "farming"],
+      "direction": "higher_is_better",
+      "weight": 3,
+      "thresholds": [
+        {"value": 25, "target": 25},
+        {"value": 50, "target": 50},
+        {"value": 100, "target": 75}
+      ]
+    },
+    {
+      "id": "guard_defense",
+      "metric": "defense",
+      "tags": ["security"],
+      "direction": "higher_is_better",
+      "weight": 4,
+      "thresholds": [
+        {"value": 20, "target": 25},
+        {"value": 50, "target": 50},
+        {"value": 80, "target": 75}
+      ]
+    },
+    {
+      "id": "medic_supplies",
+      "metric": "medical_supplies",
+      "tags": ["medical", "healthcare"],
+      "direction": "higher_is_better",
+      "weight": 3,
+      "thresholds": [
+        {"value": 2, "target": 25},
+        {"value": 5, "target": 50},
+        {"value": 10, "target": 75}
+      ]
+    },
+    {
+      "id": "builder_materials",
+      "metric": "building_materials",
+      "tags": ["construction"],
+      "direction": "higher_is_better",
+      "weight": 3,
+      "thresholds": [
+        {"value": 2, "target": 25},
+        {"value": 5, "target": 50},
+        {"value": 10, "target": 75}
+      ]
+    }
+  ]
+}
