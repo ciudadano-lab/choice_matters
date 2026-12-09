@@ -281,6 +281,55 @@ def matching_offer_need_count(
     return matching
 
 
+def cohort_demand_fit(
+    state: dict[str, Any],
+    action: Any,
+) -> int | None:
+    settlement_id = resolve_settlement_id(state, action.target)
+    settlement = _settlement_by_id(state, settlement_id) if settlement_id else None
+    player = _player_by_id(state, str(action.actor))
+    if settlement is None or player is None:
+        return None
+    if validate_offerings(state, action, player, settlement) is not None:
+        return None
+
+    cohorts = state.get("cohorts", [])
+    if not isinstance(cohorts, list):
+        return None
+    demanded_resources: list[str] = []
+    for cohort in cohorts:
+        if (
+            not isinstance(cohort, dict)
+            or str(cohort.get("settlement_id", "")) != settlement_id
+        ):
+            continue
+        demands = cohort.get("demands", [])
+        if not isinstance(demands, list):
+            continue
+        for demand in demands:
+            if not isinstance(demand, dict):
+                continue
+            status = demand.get("status", "open")
+            resource = demand.get("resource")
+            if (
+                isinstance(status, str)
+                and status.casefold() == "open"
+                and isinstance(resource, str)
+                and resource not in demanded_resources
+            ):
+                demanded_resources.append(resource)
+    if not demanded_resources:
+        return None
+
+    content = load_membership_content()
+    matching = 0
+    for item_name in offered_item_names(action):
+        offering = _offering_for_name(_normalize_name(item_name), content.offerings)
+        if offering is not None and offering.resource in demanded_resources:
+            matching += 1
+    return matching or None
+
+
 def previous_standing_delta(
     state: dict[str, Any],
     action: Any,

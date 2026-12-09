@@ -27,6 +27,94 @@ def _world_value(world_state: Any, key: str, default: Any) -> Any:
     return getattr(world_state, key, default)
 
 
+def settlement_cohort_metric(
+    world_state: Any,
+    action: Any,
+    metric_id: str,
+) -> int | float | None:
+    metric = next(
+        (item for item in load_cohorts_content().metrics if item.id == metric_id),
+        None,
+    )
+    if metric is None:
+        raise ValueError(f"Unknown cohort metric: {metric_id}")
+
+    from membership_system import resolve_settlement_id
+
+    settlement_id = resolve_settlement_id(
+        world_state,
+        getattr(action, "target", None),
+    )
+    if settlement_id is None:
+        return None
+
+    settlements = _world_value(world_state, "settlements", [])
+    if isinstance(settlements, dict):
+        settlement_records = [
+            {"id": item_id, **item}
+            for item_id, item in settlements.items()
+            if isinstance(item, dict)
+        ]
+    elif isinstance(settlements, list):
+        settlement_records = [
+            item for item in settlements if isinstance(item, dict)
+        ]
+    else:
+        return None
+    settlement = next(
+        (
+            item
+            for item in settlement_records
+            if str(item.get("id", "")) == settlement_id
+        ),
+        None,
+    )
+    if settlement is None:
+        return None
+
+    cohorts = _world_value(world_state, "cohorts", [])
+    if not isinstance(cohorts, list):
+        return 0
+    matching = []
+    metric_tags = metric.tags
+    for cohort in cohorts:
+        if (
+            not isinstance(cohort, dict)
+            or str(cohort.get("settlement_id", "")) != settlement_id
+        ):
+            continue
+        tags = cohort.get("tags", [])
+        if not isinstance(tags, list) or not any(
+            isinstance(tag, str) and tag.casefold() in metric_tags
+            for tag in tags
+        ):
+            continue
+        count = _nonnegative_integer(cohort.get("count", 0))
+        if count:
+            matching.append((count, _bounded_morale(cohort.get("morale", 0))))
+
+    matching_population = sum(count for count, _ in matching)
+    if metric.measure == "count":
+        return matching_population
+    if metric.measure == "share":
+        population = _nonnegative_integer(settlement.get("population", 0))
+        return matching_population / population if population else 0.0
+    if not matching_population:
+        return 0.0
+    return sum(count * morale for count, morale in matching) / matching_population
+
+
+def _nonnegative_integer(value: Any) -> int:
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _bounded_morale(value: Any) -> int:
+    return min(100, _nonnegative_integer(value))
+
+
 def _settlement_cohorts(
     cohorts: list[dict[str, Any]],
     settlement_id: str,

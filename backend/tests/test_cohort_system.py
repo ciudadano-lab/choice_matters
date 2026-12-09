@@ -12,8 +12,10 @@ from cohort_system import (
     stable_cohort_id,
 )
 from cohorts_content import (
+    CohortMetric,
     CohortTemplate,
     CohortsContent,
+    _validate_metrics,
     _validate_templates,
     load_cohort_tags_content,
     load_cohorts_content,
@@ -65,6 +67,30 @@ def test_cohort_content_describes_known_tags_and_keeps_templates_open():
     assert cohorts.reevaluate_interval_days == 7
     assert cohorts.defaults.outsider_openness == 50
     assert all(0 <= template.outsider_openness <= 100 for template in cohorts.templates)
+
+
+def test_cohort_metrics_require_unique_ids_and_known_tags():
+    known_tags = frozenset(tag.id for tag in load_cohort_tags_content().tags)
+    metric = CohortMetric(
+        id="guard_share",
+        tags=("security",),
+        measure="share",
+    )
+    _validate_metrics((metric,), known_tags)
+
+    with pytest.raises(ValueError, match="metric ids must be unique"):
+        _validate_metrics((metric, metric), known_tags)
+    with pytest.raises(ValueError, match="unknown tags: unknown_role"):
+        _validate_metrics(
+            (
+                CohortMetric(
+                    id="unknown_metric",
+                    tags=("unknown_role",),
+                    measure="count",
+                ),
+            ),
+            known_tags,
+        )
 
 
 def test_cohort_template_rejects_out_of_range_outsider_openness():

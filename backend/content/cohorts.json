@@ -539,5 +539,22 @@
     "top_cohorts": 3,
     "tags_per_cohort": 3,
     "narration_max_length": 160
-  }
+  },
+  "metrics": [
+    {
+      "id": "guard_share",
+      "tags": ["security"],
+      "measure": "share"
+    },
+    {
+      "id": "medic_share",
+      "tags": ["medical"],
+      "measure": "share"
+    },
+    {
+      "id": "builder_share",
+      "tags": ["construction"],
+      "measure": "share"
+    }
+  ]
 }

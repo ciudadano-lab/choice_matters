@@ -88,12 +88,29 @@ class CohortProjectionRules(CohortContentModel):
     narration_max_length: StrictInt = Field(ge=3)
 
 
+class CohortMetric(CohortContentModel):
+    id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    tags: tuple[str, ...] = Field(min_length=1)
+    measure: Literal["share", "count", "average_morale"]
+
+    @field_validator("tags")
+    @classmethod
+    def normalize_tags(cls, values: tuple[str, ...]) -> tuple[str, ...]:
+        normalized = tuple(value.strip().casefold() for value in values)
+        if any(not value for value in normalized):
+            raise ValueError("Cohort metric tags must not be empty.")
+        if len(set(normalized)) != len(normalized):
+            raise ValueError("Cohort metric tags must be unique.")
+        return normalized
+
+
 class CohortsContent(CohortContentModel):
     defaults: CohortDefaults
     templates: tuple[CohortTemplate, ...] = Field(min_length=1)
     reevaluate_interval_days: StrictInt = Field(gt=0)
     migration: CohortMigrationRules
     projection: CohortProjectionRules
+    metrics: tuple[CohortMetric, ...] = ()
 
 
 def _read_json(path: Path) -> object:
@@ -153,14 +170,33 @@ def _validate_templates(templates: tuple[CohortTemplate, ...]) -> None:
             )
 
 
+def _validate_metrics(
+    metrics: tuple[CohortMetric, ...],
+    known_tag_ids: frozenset[str],
+) -> None:
+    metric_ids = [metric.id for metric in metrics]
+    if len(set(metric_ids)) != len(metric_ids):
+        raise ValueError("Cohort metric ids must be unique.")
+    for metric in metrics:
+        unknown_tags = sorted(set(metric.tags) - known_tag_ids)
+        if unknown_tags:
+            raise ValueError(
+            f"Cohort metric {metric.id} has unknown tags: "
+            f"{', '.join(unknown_tags)}."
+            )
+
+
 @lru_cache(maxsize=1)
 def load_cohorts_content() -> CohortsContent:
-    load_cohort_tags_content()
+    known_tag_ids = frozenset(
+        tag.id for tag in load_cohort_tags_content().tags
+    )
     try:
         content = CohortsContent.model_validate(_read_json(CONTENT_DIR / "cohorts.json"))
     except ValidationError as exc:
         raise ValueError(f"Invalid cohorts.json: {exc}") from exc
     _validate_templates(content.templates)
+    _validate_metrics(content.metrics, known_tag_ids)
     return content
 
 

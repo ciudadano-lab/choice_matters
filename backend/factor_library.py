@@ -814,7 +814,28 @@ def _input_membership_declared_role_match(
     return declared_role_match(state, action)
 
 
-INPUT_REGISTRY: Mapping[str, InputFunction] = MappingProxyType({
+def _input_membership_cohort_demand_fit(
+    state: dict[str, Any], action: Any, ctx: InputContext
+) -> int | None:
+    from membership_system import cohort_demand_fit
+
+    return cohort_demand_fit(state, action)
+
+
+def _cohort_metric_input(metric_id: str) -> InputFunction:
+    def read_metric(
+        state: dict[str, Any],
+        action: Any,
+        ctx: InputContext,
+    ) -> int | float | None:
+        from cohort_system import settlement_cohort_metric
+
+        return settlement_cohort_metric(state, action, metric_id)
+
+    return read_metric
+
+
+_BASE_INPUT_REGISTRY: dict[str, InputFunction] = {
     "location.dangerLevel": _input_location_danger,
     "district.dangerLevel": _input_district_danger,
     "location.environment.soil": _input_location_environment_soil,
@@ -846,6 +867,26 @@ INPUT_REGISTRY: Mapping[str, InputFunction] = MappingProxyType({
     "membership.offer_need_match_count": _input_membership_offer_need_match_count,
     "membership.settlement_pressure_delta": _input_membership_settlement_pressure_delta,
     "membership.declared_role_match": _input_membership_declared_role_match,
+    "membership.cohort_demand_fit": _input_membership_cohort_demand_fit,
+}
+from cohorts_content import load_cohorts_content
+
+_COHORT_METRIC_INPUTS = {
+    f"settlement.cohort_metric.{metric.id}": _cohort_metric_input(metric.id)
+    for metric in sorted(
+        load_cohorts_content().metrics,
+        key=lambda item: item.id,
+    )
+}
+_duplicate_inputs = set(_BASE_INPUT_REGISTRY) & set(_COHORT_METRIC_INPUTS)
+if _duplicate_inputs:
+    raise ValueError(
+        "Cohort metric input ids conflict with existing inputs: "
+        + ", ".join(sorted(_duplicate_inputs))
+    )
+INPUT_REGISTRY: Mapping[str, InputFunction] = MappingProxyType({
+    **_BASE_INPUT_REGISTRY,
+    **_COHORT_METRIC_INPUTS,
 })
 _NUMERIC_INPUTS = frozenset({
     "location.dangerLevel",
@@ -865,6 +906,7 @@ _NUMERIC_INPUTS = frozenset({
     "membership.offer_need_match_count",
     "membership.settlement_pressure_delta",
     "membership.declared_role_match",
+    "membership.cohort_demand_fit",
     "plan.known_location_ratio",
     "plan.unknown_location_ratio",
     "plan.owned_item_ratio",
@@ -872,7 +914,7 @@ _NUMERIC_INPUTS = frozenset({
     "plan.countermeasure_count",
     "plan.hunting_tool_ratio",
     "plan.missing_hunting_tool_ratio",
-})
+} | set(_COHORT_METRIC_INPUTS))
 _INPUT_TYPES = {
     **{name: "number" for name in _NUMERIC_INPUTS},
     "world.weather": "string",

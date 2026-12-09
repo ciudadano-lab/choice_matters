@@ -122,5 +122,30 @@
     "status": "live",
     "source": "human",
     "rules": ["current"]
+  },
+  {
+    "id": "cohort_demand_fit",
+    "order": 60,
+    "label": "Cohort demand fit",
+    "category": "membership",
+    "kind": "situation",
+    "role": "modifier",
+    "applies_to": {
+      "step_kinds": ["gate"],
+      "chains": ["membership_join_chain"]
+    },
+    "calc": {
+      "type": "linear",
+      "input": "membership.cohort_demand_fit",
+      "per_unit": 0.1,
+      "unit_size": 1,
+      "floor": true,
+      "max_units": 1
+    },
+    "cap": 0.1,
+    "explanation": "An offered item that answers an open resource demand recorded by a settlement cohort raises the chance of acceptance.",
+    "status": "live",
+    "source": "human",
+    "rules": ["current"]
   }
 ]

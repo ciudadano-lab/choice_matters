@@ -198,6 +198,68 @@ def test_join_chance_uses_count_weighted_cohort_openness_and_matching_offers():
     )
 
 
+def test_join_chance_rewards_offers_matching_open_cohort_demands():
+    state_without_demand = _state(inventory=["food"])
+    state_with_demand = copy.deepcopy(state_without_demand)
+    state_with_demand["cohorts"][0]["demands"] = [{
+        "kind": "food_shortage",
+        "resource": "food",
+        "amount": 10,
+        "since_day": 1,
+    }]
+    action = _action(offered=["food"])
+
+    without_demand = run_chain(
+        state_without_demand,
+        action,
+        12,
+        rules="current",
+    ).steps[0]
+    with_demand = run_chain(
+        state_with_demand,
+        action,
+        12,
+        rules="current",
+    ).steps[0]
+
+    demand_modifier = next(
+        item
+        for item in with_demand.modifiers
+        if item["source"] == "cohort_demand_fit"
+    )
+    demand_factor = next(
+        factor
+        for factor in get_library().factors
+        if factor.id == "cohort_demand_fit"
+    )
+    assert with_demand.chance > without_demand.chance
+    assert demand_modifier["delta"] == demand_factor.cap
+
+    state_with_demand["cohorts"][0]["demands"][0]["resource"] = "water"
+    state_with_demand["cohorts"][0]["demands"][0]["status"] = "open"
+    unmatched = run_chain(
+        state_with_demand,
+        action,
+        12,
+        rules="current",
+    ).steps[0]
+    assert unmatched.chance == without_demand.chance
+    assert not any(
+        item["source"] == "cohort_demand_fit"
+        for item in unmatched.modifiers
+    )
+
+    state_with_demand["cohorts"][0]["demands"][0]["resource"] = "food"
+    state_with_demand["cohorts"][0]["demands"][0]["status"] = "fulfilled"
+    fulfilled = run_chain(
+        state_with_demand,
+        action,
+        12,
+        rules="current",
+    ).steps[0]
+    assert fulfilled.chance == without_demand.chance
+
+
 def test_join_rejects_unknown_settlement_without_state_change():
     state = _state(openness=100)
     state["playerKnownWorld"]["players"]["player_1"]["settlements"] = {}

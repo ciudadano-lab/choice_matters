@@ -5,7 +5,15 @@ from pathlib import Path
 
 import pytest
 
-from factor_library import _get_action_location, get_library, load_library
+from factor_library import (
+    INPUT_REGISTRY,
+    _INPUT_TYPES,
+    _NUMERIC_INPUTS,
+    InputContext,
+    _get_action_location,
+    get_library,
+    load_library,
+)
 from plan_features import PlanFeatures
 from probability_config import CHANCE_MAX, CHANCE_MIN
 from probability_engine import run_chain
@@ -55,6 +63,7 @@ EXPECTED_FACTOR_IDS = {
     "remembered_standing",
     "settlement_pressure",
     "declared_role_match",
+    "cohort_demand_fit",
 }
 EXPECTED_LOG_SOURCES = {
     "location_danger",
@@ -94,6 +103,7 @@ EXPECTED_LOG_SOURCES = {
     "remembered_standing",
     "settlement_pressure",
     "declared_role_match",
+    "cohort_demand_fit",
 }
 
 
@@ -202,13 +212,13 @@ def _record(result, name):
     return next(step for step in result.steps if step.name == name)
 
 
-def test_shipped_content_has_forty_one_factor_records_and_seven_templates():
+def test_shipped_content_has_forty_two_factor_records_and_seven_templates():
     library = get_library()
 
     assert {factor.id for factor in library.factors} == EXPECTED_FACTOR_IDS
-    assert len(library.factors) == 41
+    assert len(library.factors) == 42
     assert {factor.log_source or factor.id for factor in library.factors} == EXPECTED_LOG_SOURCES
-    assert len(EXPECTED_LOG_SOURCES) == 37
+    assert len(EXPECTED_LOG_SOURCES) == 38
     assert len(library.templates) == 7
     assert set(library.templates) == {
         "noticed_chain", "noise_chain", "travel_chain", "attack_chain",
@@ -221,6 +231,85 @@ def test_shipped_content_has_forty_one_factor_records_and_seven_templates():
         "signal", "establish_farm", "establish_herd", "hunt", "slaughter",
         "join_settlement", "leave_settlement",
     }
+
+
+def test_cohort_metrics_are_registered_numeric_inputs_with_generic_measures(
+    monkeypatch,
+):
+    import cohort_system
+    from cohorts_content import CohortMetric, load_cohorts_content
+
+    input_names = [
+        "settlement.cohort_metric.guard_share",
+        "settlement.cohort_metric.medic_share",
+        "settlement.cohort_metric.builder_share",
+    ]
+    for input_name in input_names:
+        assert input_name in INPUT_REGISTRY
+        assert input_name in _NUMERIC_INPUTS
+        assert _INPUT_TYPES[input_name] == "number"
+
+    state = _state()
+    state["settlements"] = [{
+        "id": "settlement_school",
+        "name": "School Camp",
+        "location_id": "loc_school",
+        "population": 40,
+    }]
+    state["cohorts"] = [
+        {
+            "settlement_id": "settlement_school",
+            "tags": ["security"],
+            "count": 8,
+            "morale": 80,
+        },
+        {
+            "settlement_id": "settlement_school",
+            "tags": ["security"],
+            "count": 2,
+            "morale": 50,
+        },
+        {
+            "settlement_id": "settlement_school",
+            "tags": ["workers"],
+            "count": 30,
+            "morale": 0,
+        },
+    ]
+    action = StructuredAction(
+        actionId="cohort-metric",
+        actionType="join_settlement",
+        actor="player_1",
+        target="settlement_school",
+        parameters={},
+    )
+    context = InputContext(None, None, None, 1, "08:00")
+    assert INPUT_REGISTRY[input_names[0]](state, action, context) == 0.25
+
+    original = load_cohorts_content()
+    custom_metrics = (
+        CohortMetric(id="security_count", tags=("security",), measure="count"),
+        CohortMetric(
+            id="security_morale",
+            tags=("security",),
+            measure="average_morale",
+        ),
+    )
+    monkeypatch.setattr(
+        cohort_system,
+        "load_cohorts_content",
+        lambda: original.model_copy(update={"metrics": custom_metrics}),
+    )
+    assert cohort_system.settlement_cohort_metric(
+        state,
+        action,
+        "security_count",
+    ) == 10
+    assert cohort_system.settlement_cohort_metric(
+        state,
+        action,
+        "security_morale",
+    ) == 74.0
 
 
 def test_multiplayer_pacing_scale_uses_living_player_count(tmp_path):
