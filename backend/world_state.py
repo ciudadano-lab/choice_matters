@@ -2018,6 +2018,7 @@ class WorldState:
     factions: list[dict[str, Any]] = field(default_factory=list)
     settlements: list[dict[str, Any]] = field(default_factory=list)
     cohorts: list[dict[str, Any]] = field(default_factory=list)
+    characters: list[dict[str, Any]] = field(default_factory=list)
     farms: list[dict[str, Any]] = field(default_factory=list)
     herds: list[dict[str, Any]] = field(default_factory=list)
     npcs: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -2144,6 +2145,7 @@ class WorldState:
                 for item in _coerce_list(raw.get("settlements"), [])
             ],
             cohorts=clone(_coerce_list(raw.get("cohorts"), [])),
+            characters=clone(_coerce_list(raw.get("characters"), [])),
             farms=[
                 normalize_farm_record(item)
                 for item in _coerce_list(raw.get("farms"), [])
@@ -2234,6 +2236,7 @@ class WorldState:
             "factions": copy.deepcopy(self.factions),
             "settlements": copy.deepcopy(self.settlements),
             "cohorts": copy.deepcopy(self.cohorts),
+            "characters": copy.deepcopy(self.characters),
             "farms": copy.deepcopy(self.farms),
             "herds": copy.deepcopy(self.herds),
             "npcs": copy.deepcopy(self.npcs),
@@ -2270,6 +2273,7 @@ class WorldState:
             "factions": self.factions,
             "settlements": self.settlements,
             "cohorts": self.cohorts,
+            "characters": self.characters,
             "farms": self.farms,
             "herds": self.herds,
             "npcs": self.npcs,

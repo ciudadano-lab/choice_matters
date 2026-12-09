@@ -1,0 +1,102 @@
+{
+  "roles": [
+    {
+      "id": "leader",
+      "label": "Leader",
+      "cohort_tags": [],
+      "requires_cohort": false,
+      "max_active_per_settlement": 1,
+      "trait_groups": ["temperament", "outlook", "skill_leaning"]
+    },
+    {
+      "id": "representative",
+      "label": "Cohort representative",
+      "cohort_tags": [],
+      "requires_cohort": true,
+      "max_active_per_settlement": 12,
+      "trait_groups": ["temperament", "outlook"]
+    },
+    {
+      "id": "foreman",
+      "label": "Foreman",
+      "cohort_tags": ["workers", "construction", "farming"],
+      "requires_cohort": true,
+      "max_active_per_settlement": 2,
+      "trait_groups": ["temperament", "skill_leaning"]
+    },
+    {
+      "id": "gatekeeper",
+      "label": "Gatekeeper",
+      "cohort_tags": [],
+      "requires_cohort": true,
+      "max_active_per_settlement": 1,
+      "trait_groups": ["temperament", "outlook", "skill_leaning"]
+    }
+  ],
+  "role_references": {
+    "settlement_leader": "leader",
+    "cohort_representative": "representative",
+    "settlement_foreman": "foreman",
+    "join_gatekeeper": "gatekeeper"
+  },
+  "name_pools": {
+    "minimum_pool_size": 80,
+    "given_names": [
+      "Adele", "Aisha", "Alma", "Amara", "Anika", "Ansel", "Arden", "Ari",
+      "Audrey", "Beatrice", "Bennett", "Blythe", "Caleb", "Camille", "Carmen",
+      "Celia", "Clara", "Corinne", "Dahlia", "Damon", "Daphne", "Darius",
+      "Delia", "Dorian", "Eden", "Edwin", "Elena", "Elias", "Elise", "Emery",
+      "Emmett", "Estelle", "Evelyn", "Felix", "Fern", "Flora", "Freya",
+      "Gideon", "Greta", "Hana", "Harris", "Hazel", "Hector", "Idris", "Imani",
+      "Iris", "Isaac", "Jalen", "Jasmine", "Jasper", "Jonah", "Juno", "Kai",
+      "Kellan", "Leona", "Linden", "Liora", "Lucia", "Luca", "Maeve", "Malik",
+      "Maren", "Marta", "Micah", "Mina", "Naomi", "Nico", "Nina", "Noelle",
+      "Omar", "Opal", "Orla", "Oscar", "Parker", "Priya", "Quentin", "Rafael",
+      "Rhea", "Ronan", "Rosalie", "Rowan", "Sabine", "Samira", "Selene",
+      "Soren", "Talia", "Tamsin", "Theo", "Uma", "Valerie", "Vera", "Wesley",
+      "Willa", "Yara", "Zara", "Zeke"
+    ],
+    "family_names": [
+      "Abbott", "Acosta", "Adler", "Alden", "Alvarez", "Archer", "Avery",
+      "Baldwin", "Barker", "Barlow", "Bennett", "Bishop", "Blair", "Bowen",
+      "Brooks", "Callahan", "Calder", "Campos", "Carver", "Chen", "Cohen",
+      "Conrad", "Cortez", "Cross", "Davenport", "Delaney", "Dominguez",
+      "Donovan", "Ellis", "Emerson", "Estrada", "Farrell", "Fischer", "Flynn",
+      "Foster", "Garcia", "Gardner", "Gibson", "Gilmore", "Grant", "Griffin",
+      "Hale", "Han", "Harper", "Hawthorne", "Hayes", "Holland", "Hughes",
+      "Ibrahim", "Ingram", "Irwin", "Jackson", "James", "Jensen", "Keller",
+      "Kim", "Klein", "Larsen", "Lawson", "Leary", "Lin", "Lowell", "Maddox",
+      "Marin", "Mercer", "Navarro", "Nolan", "Okafor", "Ortega", "Patel",
+      "Phelps", "Quinn", "Ramirez", "Reeves", "Rivera", "Rossi", "Santos",
+      "Sawyer", "Shah", "Sloan", "Soto", "Sullivan", "Tanaka", "Thorne",
+      "Tran", "Vargas", "Vaughn", "Wallace", "Whitaker", "Williams", "Wong",
+      "Yates", "Young", "Zamora", "Zimmerman"
+    ]
+  },
+  "trait_pools": {
+    "temperament": [
+      {"id": "calm", "meaning": "Keeps a steady manner under pressure."},
+      {"id": "hot_headed", "meaning": "Reacts quickly and forcefully."},
+      {"id": "cautious", "meaning": "Prefers to assess risks before acting."}
+    ],
+    "outlook": [
+      {"id": "trusting", "meaning": "Tends to give others the benefit of the doubt."},
+      {"id": "suspicious", "meaning": "Looks for risks in unfamiliar situations."},
+      {"id": "pragmatic", "meaning": "Favors practical choices over ideals."}
+    ],
+    "skill_leaning": [
+      {"id": "resourceful", "meaning": "Finds useful ways to work with what is available."},
+      {"id": "stubborn", "meaning": "Persists with a chosen course despite resistance."},
+      {"id": "charismatic", "meaning": "Communicates in a way that draws attention."}
+    ]
+  },
+  "caps": {
+    "max_active_per_settlement_by_tier": {
+      "1": 3,
+      "2": 5,
+      "3": 8,
+      "4": 12
+    },
+    "max_active_total": 128
+  }
+}

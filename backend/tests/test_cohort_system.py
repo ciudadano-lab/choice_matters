@@ -322,6 +322,33 @@ def test_unknown_cohort_tags_survive_world_state_round_trip():
     assert world.to_dict()["cohorts"] == [cohort]
 
 
+def test_characters_default_empty_and_round_trip_without_changing_records():
+    legacy_world = WorldState.from_dict({})
+    old_room_world = WorldState.from_dict({"cohorts": []})
+    character = {
+        "id": "character_stable_id",
+        "name": "Mara Voss",
+        "settlement_id": "settlement_test",
+        "cohort_id": None,
+        "role": "leader",
+        "tags": [],
+        "traits": ["calm", "pragmatic"],
+        "outsider_openness": 55,
+        "status": "active",
+        "created_day": 4,
+        "departed_day": None,
+    }
+
+    assert legacy_world.characters == []
+    assert old_room_world.characters == []
+
+    world = WorldState.from_dict({"characters": [character]})
+
+    assert world.characters == [character]
+    assert world.to_dict()["characters"] == [character]
+    assert world._to_dict_shallow()["characters"] == [character]
+
+
 def test_reconciliation_is_proportional_deterministic_and_drops_empty_cohorts():
     settlement = _settlement(7)
     records = [
