@@ -9,6 +9,7 @@ from membership_system import (
     create_membership,
     members_for_settlement,
     resolve_settlement_id,
+    settlement_pressure_delta,
     settlement_outsider_openness,
     stable_membership_id,
 )
@@ -235,11 +236,13 @@ def test_join_rejects_abandoned_settlement_without_state_change():
 
 def test_settlement_pressure_reduces_join_chance_for_starving_and_full_settlements():
     comfortable = _state(openness=50)
-    comfortable["settlements"][0]["stores"]["food"] = 100
+    comfortable["settlements"][0]["stores"]["food"] = 10000
     starving = copy.deepcopy(comfortable)
     starving["settlements"][0]["stores"]["food"] = 0
     full = copy.deepcopy(comfortable)
-    full["settlements"][0]["population"] = 30
+    full["settlements"][0]["population"] = 235
+    tier_one = copy.deepcopy(comfortable)
+    tier_one["settlements"][0]["population"] = 29
 
     comfortable_step = run_chain(
         comfortable,
@@ -255,6 +258,12 @@ def test_settlement_pressure_reduces_join_chance_for_starving_and_full_settlemen
     ).steps[0]
     full_step = run_chain(
         full,
+        _action(),
+        41,
+        rules="current",
+    ).steps[0]
+    tier_one_step = run_chain(
+        tier_one,
         _action(),
         41,
         rules="current",
@@ -276,6 +285,20 @@ def test_settlement_pressure_reduces_join_chance_for_starving_and_full_settlemen
         item for item in comfortable_step.modifiers
         if item["source"] == "settlement_pressure"
     )["delta"]
+    assert next(
+        item for item in tier_one_step.modifiers
+        if item["source"] == "settlement_pressure"
+    )["delta"] == next(
+        item for item in comfortable_step.modifiers
+        if item["source"] == "settlement_pressure"
+    )["delta"]
+    assert settlement_pressure_delta(
+        tier_one,
+        _action(),
+    ) == settlement_pressure_delta(
+        comfortable,
+        _action(),
+    )
 
 
 def test_declared_role_match_only_bonuses_tags_present_in_cohorts():

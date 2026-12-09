@@ -461,16 +461,10 @@ class SettlementTick:
             else 0
         )
 
-        tier = settlement_tier(population, self.content.settlements)
-        tier_rule = next(
-            rule
-            for rule in self.content.settlements.tiers
-            if rule.tier == tier
-        )
-        tier_cap = tier_rule.max_population or self.rules.weekly.population_cap
+        population_cap = self.rules.weekly.population_cap
         population_capacity_percent = (
-            population * 100 // tier_cap
-            if tier_cap
+            population * 100 // population_cap
+            if population_cap
             else 0
         )
 

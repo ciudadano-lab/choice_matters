@@ -347,13 +347,7 @@ def settlement_pressure_delta(
         pressure.food_comfortable_days,
     )
 
-    tier = settlement_tier(population, content)
-    tier_rule = next(rule for rule in content.tiers if rule.tier == tier)
-    population_cap = (
-        tier_rule.max_population
-        if tier_rule.max_population is not None
-        else content.defaults.weekly.population_cap
-    )
+    population_cap = content.defaults.weekly.population_cap
     if population_cap <= 0:
         population_score = 1.0
     else:

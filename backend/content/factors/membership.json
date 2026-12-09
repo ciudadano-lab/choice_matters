@@ -93,7 +93,7 @@
       "max_units": 1
     },
     "cap": 0.15,
-    "explanation": "Food days available relative to population need, population relative to its tier cap, and settlement unrest are weighted by membership pressure content; scarcity, overcrowding, and unrest reduce acceptance, while comfortable conditions raise it.",
+    "explanation": "Food days available relative to population need, population relative to the hard cap used by migration, and settlement unrest are weighted by membership pressure content; scarcity, overcrowding, and unrest reduce acceptance, while comfortable conditions raise it.",
     "status": "live",
     "source": "human",
     "rules": ["current"]

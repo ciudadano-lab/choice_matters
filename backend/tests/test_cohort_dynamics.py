@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from cohort_dynamics import update_cohort_mood
+from cohort_dynamics import cohort_driver_targets, update_cohort_mood
 from cohort_dynamics_content import (
     CohortDynamicsContent,
     _validate_driver_tags,
@@ -128,6 +128,51 @@ def test_current_tick_updates_cohort_morale_but_legacy_tick_does_not():
         cohort["morale"] == 50
         for cohort in legacy_world.cohorts
     )
+
+
+@pytest.mark.parametrize(
+    ("population", "expected_capacity_percent", "expects_overcrowding"),
+    [
+        (92, 36, False),
+        (235, 94, True),
+        (29, 11, False),
+    ],
+)
+def test_overcrowding_uses_migration_population_cap(
+    population,
+    expected_capacity_percent,
+    expects_overcrowding,
+):
+    world = _morale_world()
+    settlement = world.settlements[0]
+    settlement["population"] = population
+    tick = SettlementTick(7, rules="current")
+    metrics = tick._cohort_morale_metrics(
+        world,
+        settlement,
+        day=1,
+        farm_food=0,
+    )
+
+    assert metrics["population_capacity_percent"] == expected_capacity_percent
+
+    content = load_cohort_dynamics_content()
+    cohort = _cohort("capacity_test", [])
+    cohort["morale"] = content.grievances.low_morale_threshold - 1
+    for day in range(1, content.grievances.days_before_grievance + 1):
+        driver_targets = cohort_driver_targets(cohort, metrics, content)
+        update_cohort_grievances(
+            [cohort],
+            {"capacity_test": driver_targets},
+            day=day,
+            content=content,
+        )
+
+    has_overcrowding = any(
+        grievance.get("kind") == "overcrowding"
+        for grievance in cohort.get("grievances", [])
+    )
+    assert has_overcrowding is expects_overcrowding
 
 
 def test_dynamics_content_rejects_unknown_metric():
