@@ -1,8 +1,10 @@
 import copy
 
+import pytest
+
 from cohort_system import stable_cohort_id
 from settlement_tick import SettlementTick
-from unrest_events_content import load_unrest_events_content
+from unrest_events_content import UnrestEventsContent, load_unrest_events_content
 from world_state import WorldState
 
 
@@ -63,6 +65,9 @@ def test_unrest_event_content_has_required_events_and_is_deterministic():
         "riot",
         "departures",
     }
+    for event_id in ("riot", "departures"):
+        event = next(event for event in content.events if event.id == event_id)
+        assert event.trigger.maximum_population is None
 
     chosen_seed = None
     for seed in range(1, 100):
@@ -107,26 +112,26 @@ def test_unrest_event_content_has_required_events_and_is_deterministic():
     assert len(first_world.internalEvents) == 1
 
 
-def test_departures_vent_unrest_and_reconcile_population_to_cohorts():
-    chosen_seed = None
-    for seed in range(1, 100):
-        trial = _world(seed=seed)
-        tick = SettlementTick(seed, rules="current")
-        _only_event(tick, "departures")
-        result = tick._apply_unrest_event(
-            trial,
-            trial.settlements[0],
-            trial.cohorts,
-            day=7,
-        )
-        if result is not None:
-            chosen_seed = seed
-            break
-    assert chosen_seed is not None
+def test_large_settlement_can_riot_and_have_departures(monkeypatch):
+    world = _world(population=120)
+    tick = SettlementTick(5, rules="current")
+    _only_event(tick, "riot")
+    monkeypatch.setattr(tick, "_hash_fraction", lambda _namespace: 0.0)
+    riot = tick._apply_unrest_event(
+        world,
+        world.settlements[0],
+        world.cohorts,
+        day=7,
+    )
 
-    world = _world(seed=chosen_seed)
-    tick = SettlementTick(chosen_seed, rules="current")
+    assert riot is not None
+    assert riot["eventId"] == "riot"
+    assert world.settlements[0]["population"] == 120
+
+    world = _world(population=120)
+    tick = SettlementTick(5, rules="current")
     _only_event(tick, "departures")
+    monkeypatch.setattr(tick, "_hash_fraction", lambda _namespace: 0.0)
     result = tick._apply_unrest_event(
         world,
         world.settlements[0],
@@ -136,11 +141,97 @@ def test_departures_vent_unrest_and_reconcile_population_to_cohorts():
 
     assert result is not None
     assert result["eventId"] == "departures"
-    assert result["populationLoss"] == 1
-    assert world.settlements[0]["population"] == 9
-    assert sum(cohort["count"] for cohort in world.cohorts) == 9
+    assert result["populationLoss"] == 2
+    assert world.settlements[0]["population"] == 118
+    assert sum(cohort["count"] for cohort in world.cohorts) == 118
     assert world.settlements[0]["unrest"] == 85
     assert len(world.internalEvents) == 1
+
+
+@pytest.mark.parametrize(
+    ("population", "expected_loss"),
+    [(1, 0), (10, 1), (120, 2), (1000, 10)],
+)
+def test_departures_use_percentage_with_content_minimum_and_maximum(
+    population,
+    expected_loss,
+    monkeypatch,
+):
+    world = _world(population=population)
+    tick = SettlementTick(5, rules="current")
+    _only_event(tick, "departures")
+    monkeypatch.setattr(tick, "_hash_fraction", lambda _namespace: 0.0)
+
+    result = tick._apply_unrest_event(
+        world,
+        world.settlements[0],
+        world.cohorts,
+        day=7,
+    )
+
+    assert result is not None
+    assert result["populationLoss"] == expected_loss
+    assert world.settlements[0]["population"] == population - expected_loss
+    assert sum(cohort["count"] for cohort in world.cohorts) == (
+        population - expected_loss
+    )
+
+
+def test_old_emigration_count_content_remains_valid_and_supported():
+    content = load_unrest_events_content()
+    departures = next(event for event in content.events if event.id == "departures")
+    old_event = departures.model_dump(mode="json", exclude_none=True)
+    old_event["effects"] = {
+        "unrest_delta": -15,
+        "emigration_count": 1,
+        "affected_cohort_morale_delta": -2,
+    }
+    old_content = UnrestEventsContent.model_validate({"events": [old_event]})
+    tick = SettlementTick(5, rules="current")
+    tick.unrest_events = old_content
+    world = _world(population=10)
+    tick._hash_fraction = lambda _namespace: 0.0
+
+    result = tick._apply_unrest_event(
+        world,
+        world.settlements[0],
+        world.cohorts,
+        day=7,
+    )
+
+    assert result is not None
+    assert result["populationLoss"] == 1
+    assert world.settlements[0]["population"] == 9
+
+
+def test_only_one_unrest_event_fires_per_weekly_check(monkeypatch):
+    world = _world(population=120)
+    tick = SettlementTick(5, rules="current")
+    monkeypatch.setattr(tick, "_hash_fraction", lambda _namespace: 0.0)
+
+    result = tick._apply_unrest_event(
+        world,
+        world.settlements[0],
+        world.cohorts,
+        day=7,
+    )
+
+    assert result is not None
+    assert len(world.internalEvents) == 1
+
+
+def test_maximum_population_remains_an_optional_trigger_field():
+    event = next(
+        item
+        for item in load_unrest_events_content().events
+        if item.id == "riot"
+    )
+    event_data = event.model_dump(mode="json", exclude_none=True)
+    event_data["trigger"]["maximum_population"] = 20
+
+    validated = UnrestEventsContent.model_validate({"events": [event_data]})
+
+    assert validated.events[0].trigger.maximum_population == 20
 
 
 def test_event_cooldown_and_farm_modifier_expiry(monkeypatch):

@@ -1186,7 +1186,25 @@ class SettlementTick:
                                 min(3, severity + effects.grievance_severity_delta),
                             )
 
-            population_loss = min(population, effects.emigration_count)
+            if effects.emigration_percent is not None:
+                if (
+                    effects.emigration_minimum is None
+                    or effects.emigration_maximum is None
+                ):
+                    raise ValueError(
+                        f"Unrest event {event.id!r} has incomplete emigration bounds."
+                    )
+                percentage_loss = int(population * effects.emigration_percent)
+                requested_loss = min(
+                    effects.emigration_maximum,
+                    max(effects.emigration_minimum, percentage_loss),
+                )
+                population_loss = min(
+                    max(0, population - 1),
+                    requested_loss,
+                )
+            else:
+                population_loss = min(population, effects.emigration_count)
             if population_loss:
                 settlement["population"] = population - population_loss
                 reconcile_settlement_cohorts(

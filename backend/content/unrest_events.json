@@ -56,8 +56,7 @@
       "trigger": {
         "minimum_unrest": 95,
         "grievance_kind": "food_shortage",
-        "minimum_affected_population_share": 0.1,
-        "maximum_population": 20
+        "minimum_affected_population_share": 0.1
       },
       "base_chance": 0.18,
       "cooldown_days": 35,
@@ -75,14 +74,15 @@
       "trigger": {
         "minimum_unrest": 95,
         "grievance_kind": "food_shortage",
-        "minimum_affected_population_share": 0.1,
-        "maximum_population": 20
+        "minimum_affected_population_share": 0.1
       },
       "base_chance": 0.12,
       "cooldown_days": 35,
       "effects": {
         "unrest_delta": -15,
-        "emigration_count": 1,
+        "emigration_percent": 0.02,
+        "emigration_minimum": 1,
+        "emigration_maximum": 10,
         "affected_cohort_morale_delta": -2
       }
     }

@@ -45,6 +45,14 @@ class UnrestEventEffects(UnrestEventModel):
     defense_delta: StrictInt = 0
     resource_deltas: dict[SettlementResource, StrictInt] = Field(default_factory=dict)
     emigration_count: StrictInt = Field(default=0, ge=0)
+    emigration_percent: float | None = Field(
+        default=None,
+        gt=0.0,
+        le=1.0,
+        allow_inf_nan=False,
+    )
+    emigration_minimum: StrictInt | None = Field(default=None, ge=1)
+    emigration_maximum: StrictInt | None = Field(default=None, ge=1)
     affected_cohort_morale_delta: StrictInt = 0
     grievance_severity_delta: StrictInt = 0
     farm_output_multiplier_percent: StrictInt | None = Field(
@@ -61,6 +69,37 @@ class UnrestEventEffects(UnrestEventModel):
         ):
             raise ValueError(
                 "Farm output modifiers require both multiplier and duration."
+            )
+        has_percentage_emigration = self.emigration_percent is not None
+        has_emigration_bounds = (
+            self.emigration_minimum is not None
+            and self.emigration_maximum is not None
+        )
+        has_any_emigration_bound = (
+            self.emigration_minimum is not None
+            or self.emigration_maximum is not None
+        )
+        if (
+            has_percentage_emigration != has_emigration_bounds
+            or has_emigration_bounds != has_any_emigration_bound
+        ):
+            raise ValueError(
+                "Percentage emigration requires both minimum and maximum."
+            )
+        if (
+            has_percentage_emigration
+            and self.emigration_count != 0
+        ):
+            raise ValueError(
+                "Use either percentage emigration or emigration_count, not both."
+            )
+        if (
+            self.emigration_minimum is not None
+            and self.emigration_maximum is not None
+            and self.emigration_minimum > self.emigration_maximum
+        ):
+            raise ValueError(
+                "emigration_minimum must not exceed emigration_maximum."
             )
         return self
 
