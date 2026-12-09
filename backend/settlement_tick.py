@@ -31,6 +31,7 @@ from farm_system import (
 )
 from world_content import WorldContent, load_world_content
 from world_state import WorldState, normalize_settlement_record, settlement_tier
+from unrest_events_content import UnrestEvent, load_unrest_events_content
 
 
 _WORSENING_STATUS = {
@@ -82,6 +83,11 @@ class SettlementTick:
         self.rules = self.content.settlements.defaults
         self.rules_mode = rules
         self.npc_farming_enabled = npc_farming_enabled
+        self.unrest_events = (
+            load_unrest_events_content()
+            if rules == "current"
+            else None
+        )
 
     def advance_days(
         self,
@@ -249,6 +255,8 @@ class SettlementTick:
             settlement.get("location_id", settlement.get("location")),
         )
         location_type = location.get("type") if location is not None else None
+        if self.rules_mode == "current":
+            self._prune_farm_output_modifiers(settlement, day=day)
         farm_food = (
             self._harvest_farms(world, settlement, location, day)
             if self.rules_mode == "current" and location is not None
@@ -521,7 +529,7 @@ class SettlementTick:
             return 0
 
         state = world._to_dict_shallow()
-        return sum(
+        harvest = sum(
             farm_daily_harvest(
                 farm,
                 location,
@@ -531,6 +539,10 @@ class SettlementTick:
                 content=None,
             )
             for farm in sorted(farms, key=lambda farm: str(farm.get("id", "")))
+        )
+        return (
+            harvest * self._farm_output_multiplier_percent(settlement, day=day)
+            // 100
         )
 
     def _feed_herds(
@@ -639,7 +651,12 @@ class SettlementTick:
                     * (1.0 - crop.daily_failure_chance)
                 )
             yearly_yield.append(annual_yield / calendar.days_per_year)
-        return math.fsum(yearly_yield)
+        expected_food = math.fsum(yearly_yield)
+        return (
+            expected_food
+            * self._farm_output_multiplier_percent(settlement, day=day)
+            / 100
+        )
 
     def _decay_player_attention(self, settlement: dict[str, Any]) -> None:
         attention = settlement.get("attention_by_player")
@@ -762,8 +779,9 @@ class SettlementTick:
         else:
             zero_days = 0
             settlement["zero_food_store_days"] = 0
-            settlement["starvation_death_credit"] = 0.0
-            settlement["starvation_emigration_credit"] = 0.0
+            if supplied:
+                settlement["starvation_death_credit"] = 0.0
+                settlement["starvation_emigration_credit"] = 0.0
 
         population = self._int_value(settlement.get("population"), 0)
         if (
@@ -939,6 +957,17 @@ class SettlementTick:
                 settlement_cohorts=settlement_cohorts,
             )
 
+        unrest_event = (
+            self._apply_unrest_event(
+                world,
+                settlement,
+                settlement_cohorts,
+                day=day,
+            )
+            if self.rules_mode == "current"
+            else None
+        )
+
         defense_delta = (
             self.rules.weekly.defense_supplied_delta
             if supplied
@@ -985,10 +1014,302 @@ class SettlementTick:
         }
         if cohort_unrest_change is not None:
             changes["cohortUnrest"] = cohort_unrest_change
+        if unrest_event is not None:
+            changes["unrestEvent"] = unrest_event
         if established_farms:
             changes["farmsEstablished"] = established_farms
         settlement["populationLastChangedDay"] = day
         return changes
+
+    def _apply_unrest_event(
+        self,
+        world: WorldState,
+        settlement: dict[str, Any],
+        cohorts: list[dict[str, Any]],
+        *,
+        day: int,
+    ) -> dict[str, Any] | None:
+        if (
+            self.unrest_events is None
+            or settlement.get("status") == "abandoned"
+        ):
+            return None
+
+        settlement_id = str(settlement.get("id", ""))
+        population = max(0, self._int_value(settlement.get("population"), 0))
+        cooldowns = settlement.get("unrest_event_last_days", {})
+        if cooldowns is None:
+            cooldowns = {}
+        if not isinstance(cooldowns, dict):
+            raise ValueError("Settlement unrest_event_last_days must be a mapping.")
+
+        for event in sorted(self.unrest_events.events, key=lambda item: item.id):
+            trigger = event.trigger
+            if self._int_value(settlement.get("unrest"), 0) < trigger.minimum_unrest:
+                continue
+            if (
+                trigger.maximum_population is not None
+                and population > trigger.maximum_population
+            ):
+                continue
+
+            last_day = cooldowns.get(event.id)
+            if last_day is not None:
+                if isinstance(last_day, bool) or not isinstance(last_day, int):
+                    raise ValueError(
+                        f"Invalid unrest-event cooldown for {event.id!r}."
+                    )
+                if day - last_day < event.cooldown_days:
+                    continue
+
+            affected_cohorts = []
+            affected_population = 0
+            for cohort in sorted(cohorts, key=lambda item: str(item.get("id", ""))):
+                tags = cohort.get("tags", [])
+                if not isinstance(tags, list):
+                    raise ValueError(
+                        f"Cohort {cohort.get('id', '<unknown>')!r} has invalid tags."
+                    )
+                normalized_tags = {
+                    tag.casefold() for tag in tags if isinstance(tag, str)
+                }
+                if (
+                    trigger.required_cohort_tag is not None
+                    and trigger.required_cohort_tag not in normalized_tags
+                ):
+                    continue
+                grievances = cohort.get("grievances", [])
+                if grievances is None:
+                    grievances = []
+                if not isinstance(grievances, list):
+                    raise ValueError(
+                        f"Cohort {cohort.get('id', '<unknown>')!r} has invalid grievances."
+                    )
+                has_grievance = (
+                    trigger.grievance_kind is None
+                    or any(
+                        isinstance(grievance, dict)
+                        and grievance.get("kind") == trigger.grievance_kind
+                        for grievance in grievances
+                    )
+                )
+                if not has_grievance:
+                    continue
+                count = cohort.get("count", 0)
+                if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+                    raise ValueError(
+                        f"Cohort {cohort.get('id', '<unknown>')!r} has invalid count."
+                    )
+                if count:
+                    affected_cohorts.append(cohort)
+                    affected_population += count
+
+            affected_share = (
+                affected_population / population
+                if population
+                else 0.0
+            )
+            if (
+                trigger.grievance_kind is not None
+                and affected_share
+                < trigger.minimum_affected_population_share
+            ):
+                continue
+            if trigger.required_cohort_tag is not None and not affected_cohorts:
+                continue
+            roll = self._hash_fraction(
+                f"unrest-event:{settlement_id}:{event.id}:{day}"
+            )
+            if roll >= event.base_chance:
+                continue
+
+            effects = event.effects
+            settlement["unrest"] = max(
+                0,
+                min(
+                    100,
+                    self._int_value(settlement.get("unrest"), 0)
+                    + effects.unrest_delta,
+                ),
+            )
+            settlement["morale"] = max(
+                0,
+                min(
+                    100,
+                    self._int_value(settlement.get("morale"), 0)
+                    + effects.morale_delta,
+                ),
+            )
+            settlement["defense"] = max(
+                0,
+                min(
+                    100,
+                    self._int_value(settlement.get("defense"), 0)
+                    + effects.defense_delta,
+                ),
+            )
+            stores = settlement.get("stores")
+            if not isinstance(stores, dict):
+                raise ValueError("Settlement stores must be a mapping.")
+            for resource, delta in sorted(effects.resource_deltas.items()):
+                stores[resource] = max(
+                    0,
+                    self._int_value(stores.get(resource), 0) + delta,
+                )
+
+            for cohort in affected_cohorts:
+                cohort["morale"] = max(
+                    0,
+                    min(
+                        100,
+                        self._int_value(cohort.get("morale"), 50)
+                        + effects.affected_cohort_morale_delta,
+                    ),
+                )
+                if effects.grievance_severity_delta:
+                    grievances = cohort.get("grievances", [])
+                    for grievance in grievances:
+                        if (
+                            isinstance(grievance, dict)
+                            and grievance.get("kind") == trigger.grievance_kind
+                        ):
+                            severity = grievance.get("severity", 1)
+                            if (
+                                isinstance(severity, bool)
+                                or not isinstance(severity, int)
+                            ):
+                                raise ValueError(
+                                    "Unrest-event grievance severity must be an integer."
+                                )
+                            grievance["severity"] = max(
+                                1,
+                                min(3, severity + effects.grievance_severity_delta),
+                            )
+
+            population_loss = min(population, effects.emigration_count)
+            if population_loss:
+                settlement["population"] = population - population_loss
+                reconcile_settlement_cohorts(
+                    settlement,
+                    world.cohorts,
+                    cohort_records=cohorts,
+                )
+            if effects.farm_output_multiplier_percent is not None:
+                duration = effects.farm_output_duration_days
+                if duration is None:
+                    raise ValueError(
+                        f"Unrest event {event.id!r} is missing modifier duration."
+                    )
+                modifiers = settlement.get("farm_output_modifiers", [])
+                if modifiers is None:
+                    modifiers = []
+                if not isinstance(modifiers, list):
+                    raise ValueError(
+                        "Settlement farm_output_modifiers must be a list."
+                    )
+                modifiers.append({
+                    "event_id": event.id,
+                    "multiplier_percent": effects.farm_output_multiplier_percent,
+                    "starts_day": day + 1,
+                    "expires_day": day + 1 + duration,
+                })
+                settlement["farm_output_modifiers"] = modifiers
+
+            cooldowns = dict(cooldowns)
+            cooldowns[event.id] = day
+            settlement["unrest_event_last_days"] = cooldowns
+            if (
+                settlement["population"]
+                <= self.rules.starvation.minimum_population_before_abandonment
+            ):
+                settlement["status"] = "abandoned"
+
+            record = {
+                "type": "settlement_unrest_event",
+                "day": day,
+                "settlementId": settlement_id,
+                "eventId": event.id,
+                "label": event.label,
+                "summary": event.summary,
+            }
+            if not isinstance(world.internalEvents, list):
+                raise ValueError("World internalEvents must be a list.")
+            world.internalEvents.append(record)
+            return {
+                "eventId": event.id,
+                "label": event.label,
+                "populationLoss": population_loss,
+                "unrest": settlement["unrest"],
+            }
+        return None
+
+    @staticmethod
+    def _prune_farm_output_modifiers(
+        settlement: dict[str, Any],
+        *,
+        day: int,
+    ) -> None:
+        modifiers = settlement.get("farm_output_modifiers")
+        if modifiers is None:
+            return
+        if not isinstance(modifiers, list):
+            raise ValueError("Settlement farm_output_modifiers must be a list.")
+        active_modifiers = []
+        for modifier in modifiers:
+            if not isinstance(modifier, dict):
+                raise ValueError("Settlement farm output modifier must be a mapping.")
+            expires_day = modifier.get("expires_day")
+            starts_day = modifier.get("starts_day")
+            if (
+                isinstance(expires_day, bool)
+                or not isinstance(expires_day, int)
+                or isinstance(starts_day, bool)
+                or not isinstance(starts_day, int)
+            ):
+                raise ValueError("Farm output modifier dates must be integers.")
+            if day < expires_day:
+                active_modifiers.append(modifier)
+        if active_modifiers:
+            settlement["farm_output_modifiers"] = active_modifiers
+        else:
+            settlement.pop("farm_output_modifiers", None)
+
+    @staticmethod
+    def _farm_output_multiplier_percent(
+        settlement: dict[str, Any],
+        *,
+        day: int,
+    ) -> int:
+        modifiers = settlement.get("farm_output_modifiers", [])
+        if modifiers is None:
+            return 100
+        if not isinstance(modifiers, list):
+            raise ValueError("Settlement farm_output_modifiers must be a list.")
+        if not all(isinstance(modifier, dict) for modifier in modifiers):
+            raise ValueError("Settlement farm output modifier must be a mapping.")
+        multiplier = 100
+        for modifier in sorted(
+            modifiers,
+            key=lambda item: (
+                str(item.get("event_id", "")),
+                int(item.get("starts_day", 0)),
+            ),
+        ):
+            starts_day = modifier.get("starts_day")
+            expires_day = modifier.get("expires_day")
+            percent = modifier.get("multiplier_percent")
+            if any(
+                isinstance(value, bool) or not isinstance(value, int)
+                for value in (starts_day, expires_day, percent)
+            ):
+                raise ValueError("Farm output modifier values must be integers.")
+            if starts_day <= day < expires_day:
+                if not 1 <= percent <= 100:
+                    raise ValueError(
+                        f"Invalid farm output multiplier: {percent!r}."
+                    )
+                multiplier = multiplier * percent // 100
+        return multiplier
 
     def _establish_npc_farms(
         self,
@@ -1051,6 +1372,10 @@ class SettlementTick:
 
         established: list[str] = []
         period = day // self.rules.weekly.interval_days
+        output_multiplier = self._farm_output_multiplier_percent(
+            settlement,
+            day=day,
+        )
         for index in range(min(maximum, farm_cap - farms_at_location)):
             if any(
                 self._int_value(stores.get(resource), 0) < amount
@@ -1061,7 +1386,7 @@ class SettlementTick:
                 f"settlement:{settlement.get('id', location_id)}:"
                 f"npc-farm:{period}:{index}"
             )
-            if roll >= rules.weekly_chance:
+            if roll >= rules.weekly_chance * output_multiplier / 100:
                 continue
 
             farm_id = stable_farm_id(

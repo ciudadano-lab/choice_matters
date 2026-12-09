@@ -1,0 +1,90 @@
+{
+  "events": [
+    {
+      "id": "work_slowdown",
+      "label": "Work slowdown",
+      "summary": "Workers slowed production after grievances went unanswered.",
+      "trigger": {
+        "minimum_unrest": 70,
+        "grievance_kind": "poor_farm_coverage",
+        "minimum_affected_population_share": 0.2,
+        "required_cohort_tag": "farmers"
+      },
+      "base_chance": 0.02,
+      "cooldown_days": 35,
+      "effects": {
+        "farm_output_multiplier_percent": 75,
+        "farm_output_duration_days": 14
+      }
+    },
+    {
+      "id": "protest",
+      "label": "Protest",
+      "summary": "Residents gathered to protest worsening settlement conditions.",
+      "trigger": {
+        "minimum_unrest": 75,
+        "grievance_kind": "food_shortage",
+        "minimum_affected_population_share": 0.2
+      },
+      "base_chance": 0.025,
+      "cooldown_days": 49,
+      "effects": {
+        "unrest_delta": -6
+      }
+    },
+    {
+      "id": "strike",
+      "label": "Strike",
+      "summary": "Farmers stopped work over inadequate farm support.",
+      "trigger": {
+        "minimum_unrest": 80,
+        "grievance_kind": "poor_farm_coverage",
+        "minimum_affected_population_share": 0.2,
+        "required_cohort_tag": "farmers"
+      },
+      "base_chance": 0.025,
+      "cooldown_days": 42,
+      "effects": {
+        "farm_output_multiplier_percent": 50,
+        "farm_output_duration_days": 14
+      }
+    },
+    {
+      "id": "riot",
+      "label": "Riot",
+      "summary": "A riot vented some of the settlement's accumulated tension.",
+      "trigger": {
+        "minimum_unrest": 95,
+        "grievance_kind": "food_shortage",
+        "minimum_affected_population_share": 0.1,
+        "maximum_population": 20
+      },
+      "base_chance": 0.18,
+      "cooldown_days": 35,
+      "effects": {
+        "unrest_delta": -20,
+        "morale_delta": -2,
+        "affected_cohort_morale_delta": 3,
+        "grievance_severity_delta": -1
+      }
+    },
+    {
+      "id": "departures",
+      "label": "Wave of departures",
+      "summary": "Residents left the settlement after prolonged unrest.",
+      "trigger": {
+        "minimum_unrest": 95,
+        "grievance_kind": "food_shortage",
+        "minimum_affected_population_share": 0.1,
+        "maximum_population": 20
+      },
+      "base_chance": 0.12,
+      "cooldown_days": 35,
+      "effects": {
+        "unrest_delta": -15,
+        "emigration_count": 1,
+        "affected_cohort_morale_delta": -2
+      }
+    }
+  ]
+}

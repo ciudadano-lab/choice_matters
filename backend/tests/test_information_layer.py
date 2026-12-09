@@ -549,6 +549,69 @@ def test_client_state_exposes_only_known_settlement_cohort_summaries():
     assert unknown_client["settlements"] == []
 
 
+def test_unrest_events_are_projected_only_for_known_settlements():
+    from main import build_client_state
+
+    world = WorldState.from_dict({
+        "players": [
+            {"id": "player_1", "location": "school"},
+            {"id": "player_2", "location": "school"},
+        ],
+        "locations": [{"id": "school", "name": "School", "discovered": True}],
+        "settlements": [
+            {"id": "known_settlement", "location_id": "school", "population": 10},
+            {"id": "hidden_settlement", "location_id": "school", "population": 8},
+        ],
+        "internalEvents": [
+            {
+                "type": "settlement_unrest_event",
+                "day": 10,
+                "settlementId": "known_settlement",
+                "eventId": "riot",
+                "label": "Riot",
+                "summary": "Tension was vented.",
+            },
+            {
+                "type": "settlement_unrest_event",
+                "day": 11,
+                "settlementId": "hidden_settlement",
+                "eventId": "departures",
+                "label": "Departures",
+                "summary": "Residents left.",
+            },
+        ],
+    })
+    InformationLayer().discover_settlement(
+        world,
+        player_id="player_1",
+        settlement_id="known_settlement",
+        level="known",
+    )
+    room = {
+        "players": {"1": {}, "2": {}},
+        "world_state": world.to_dict(),
+    }
+
+    known_state = build_client_state(room, 1)["world_state"]
+    hidden_state = build_client_state(room, 2)["world_state"]
+
+    assert known_state["settlements"][0]["unrestEvents"] == [{
+        "eventId": "riot",
+        "day": 10,
+        "label": "Riot",
+        "summary": "Tension was vented.",
+    }]
+    assert [
+        event["eventId"]
+        for event in known_state["internalEvents"]
+        if event.get("type") == "settlement_unrest_event"
+    ] == ["riot"]
+    assert not any(
+        event.get("type") == "settlement_unrest_event"
+        for event in hidden_state["internalEvents"]
+    )
+
+
 def test_fresh_client_state_includes_players_faction_and_nearest_settlement():
     from main import build_client_state
 

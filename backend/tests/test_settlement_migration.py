@@ -323,6 +323,40 @@ def test_current_starvation_progresses_gradually_and_normalizes_old_rooms():
     assert restored["starvation_emigration_credit"] == settlement["starvation_emigration_credit"]
 
 
+def test_current_starvation_credits_survive_brief_food_trickles():
+    world = _migration_world(
+        population=10,
+        food=1,
+        food_economy_version=1,
+    )
+    settlement = world.settlements[0]
+    settlement["starvation_death_credit"] = 0.98
+    settlement["starvation_emigration_credit"] = 0.97
+    tick = SettlementTick(3, rules="current")
+
+    tick._advance_current_survival(
+        settlement,
+        pressure=True,
+        supplied=False,
+    )
+
+    assert settlement["population"] == 10
+    assert settlement["zero_food_store_days"] == 0
+    assert settlement["starvation_death_credit"] == 0.98
+    assert settlement["starvation_emigration_credit"] == 0.97
+
+    settlement["stores"]["food"] = 0
+    tick._advance_current_survival(
+        settlement,
+        pressure=True,
+        supplied=False,
+    )
+
+    assert settlement["population"] == 8
+    assert settlement["starvation_death_credit"] == 0.0
+    assert settlement["starvation_emigration_credit"] == 0.0
+
+
 def test_current_population_cap_and_legacy_weekly_growth_are_preserved():
     current_world = _migration_world(population=260)
     current_tick = SettlementTick(3, rules="current")

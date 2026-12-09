@@ -546,6 +546,32 @@ class InformationLayer:
             )
             if grievance_line is not None:
                 settlement["cohortGrievanceSummaryLine"] = grievance_line
+            internal_events = state.get("internalEvents", [])
+            if isinstance(internal_events, list):
+                settlement["unrestEvents"] = [
+                    {
+                        key: event[key]
+                        for key in (
+                            "eventId",
+                            "day",
+                            "label",
+                            "summary",
+                        )
+                        if key in event
+                    }
+                    for event in sorted(
+                        (
+                            event for event in internal_events
+                            if isinstance(event, dict)
+                            and event.get("type") == "settlement_unrest_event"
+                            and event.get("settlementId") == settlement["id"]
+                        ),
+                        key=lambda event: (
+                            int(event.get("day", 0)),
+                            str(event.get("eventId", "")),
+                        ),
+                    )
+                ]
         locations = known_world.get("locations", [])
         if isinstance(locations, list):
             locations = list(locations)

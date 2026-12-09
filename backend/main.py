@@ -471,6 +471,24 @@ def build_client_state(state: dict, recipient_slot: int | None) -> dict:
         world,
         player_id=player_id,
     )
+    known_settlement_ids = {
+        str(settlement.get("id"))
+        for settlement in known_world.get("settlements", [])
+        if isinstance(settlement, dict)
+        and settlement.get("discoveryLevel") == "known"
+        and settlement.get("id") is not None
+    }
+    internal_events = world.get("internalEvents")
+    if isinstance(internal_events, list):
+        world["internalEvents"] = [
+            event
+            for event in internal_events
+            if not (
+                isinstance(event, dict)
+                and event.get("type") == "settlement_unrest_event"
+                and str(event.get("settlementId", "")) not in known_settlement_ids
+            )
+        ]
     world.pop("cohorts", None)
     world_players = []
     for player in world.get("players", []):
