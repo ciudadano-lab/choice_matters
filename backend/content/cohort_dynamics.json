@@ -3,6 +3,18 @@
   "base_weight": 1,
   "daily_morale_step": 2,
   "daily_loyalty_step": 1,
+  "unrest_pressure": {
+    "morale_threshold": 50,
+    "loyalty_threshold": 50,
+    "morale_weight": 1,
+    "loyalty_weight": 1,
+    "grievance_weight": 25,
+    "pressure_divisor": 75,
+    "weekly_delta_cap": 2,
+    "contented_morale_threshold": 75,
+    "contented_loyalty_threshold": 75,
+    "contented_weekly_relief": 1
+  },
   "drivers": [
     {
       "id": "population_capacity",

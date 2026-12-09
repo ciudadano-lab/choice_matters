@@ -1,7 +1,11 @@
 import pytest
 from pydantic import ValidationError
 
-from cohort_dynamics import cohort_driver_targets, update_cohort_mood
+from cohort_dynamics import (
+    cohort_driver_targets,
+    cohort_unrest_delta,
+    update_cohort_mood,
+)
 from cohort_dynamics_content import (
     CohortDynamicsContent,
     _validate_driver_tags,
@@ -128,6 +132,83 @@ def test_current_tick_updates_cohort_morale_but_legacy_tick_does_not():
         cohort["morale"] == 50
         for cohort in legacy_world.cohorts
     )
+
+
+def test_cohort_unrest_pressure_is_population_weighted_capped_and_reversible():
+    distressed_large = _cohort("distressed_large", [], morale=0)
+    distressed_large.update({
+        "count": 90,
+        "loyalty": 0,
+        "grievances": [
+            {"kind": "food_shortage", "since_day": 1, "severity": 1},
+            {"kind": "neglect", "since_day": 1, "severity": 1},
+            {"kind": "unsafe_conditions", "since_day": 1, "severity": 1},
+        ],
+    })
+    contented_small = _cohort("contented_small", [], morale=100)
+    contented_small.update({"count": 10, "loyalty": 100})
+    assert cohort_unrest_delta([distressed_large, contented_small]) == (
+        load_cohort_dynamics_content().unrest_pressure.weekly_delta_cap
+    )
+
+    distressed_small = {
+        **distressed_large,
+        "id": "distressed_small",
+        "count": 10,
+    }
+    contented_large = {
+        **contented_small,
+        "id": "contented_large",
+        "count": 90,
+    }
+    assert cohort_unrest_delta([distressed_small, contented_large]) == 0
+    assert cohort_unrest_delta([contented_large]) == -1
+
+
+def test_weekly_cohort_unrest_pressure_applies_only_under_current_rules():
+    current_world = _morale_world()
+    current_settlement = current_world.settlements[0]
+    current_settlement["status"] = "collapsing"
+    current_settlement["unrest"] = 50
+    for cohort in current_world.cohorts:
+        cohort.update({
+            "morale": 0,
+            "loyalty": 0,
+            "grievances": [
+                {"kind": "food_shortage", "since_day": 1, "severity": 1},
+                {"kind": "neglect", "since_day": 1, "severity": 1},
+                {"kind": "unsafe_conditions", "since_day": 1, "severity": 1},
+            ],
+        })
+
+    current_changes = SettlementTick(
+        7,
+        rules="current",
+        npc_farming_enabled=False,
+    )._apply_weekly_changes(
+        current_world,
+        current_settlement,
+        day=7,
+        supplied=True,
+        settlement_cohorts=current_world.cohorts,
+    )
+
+    assert current_changes["cohortUnrest"]["delta"] > 0
+    assert current_settlement["unrest"] > 50
+
+    legacy_world = _morale_world()
+    legacy_settlement = legacy_world.settlements[0]
+    legacy_settlement["status"] = "collapsing"
+    legacy_settlement["unrest"] = 50
+    legacy_changes = SettlementTick(7, rules="legacy")._apply_weekly_changes(
+        legacy_world,
+        legacy_settlement,
+        day=7,
+        supplied=True,
+        settlement_cohorts=legacy_world.cohorts,
+    )
+    assert "cohortUnrest" not in legacy_changes
+    assert legacy_settlement["unrest"] == 50
 
 
 @pytest.mark.parametrize(

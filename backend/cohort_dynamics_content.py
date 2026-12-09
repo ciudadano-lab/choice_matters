@@ -52,6 +52,41 @@ class SeverityThreshold(CohortDynamicsModel):
     severity: StrictInt = Field(ge=2, le=3)
 
 
+class CohortUnrestPressureRules(CohortDynamicsModel):
+    morale_threshold: StrictInt = Field(ge=0, le=100)
+    loyalty_threshold: StrictInt = Field(ge=0, le=100)
+    morale_weight: StrictInt = Field(ge=0)
+    loyalty_weight: StrictInt = Field(ge=0)
+    grievance_weight: StrictInt = Field(ge=0)
+    pressure_divisor: StrictInt = Field(gt=0)
+    weekly_delta_cap: StrictInt = Field(gt=0)
+    contented_morale_threshold: StrictInt = Field(ge=0, le=100)
+    contented_loyalty_threshold: StrictInt = Field(ge=0, le=100)
+    contented_weekly_relief: StrictInt = Field(gt=0)
+
+    @model_validator(mode="after")
+    def validate_pressure_rules(self) -> CohortUnrestPressureRules:
+        if not (
+            self.morale_weight
+            or self.loyalty_weight
+            or self.grievance_weight
+        ):
+            raise ValueError("Cohort unrest pressure needs a non-zero weight.")
+        if self.contented_morale_threshold < self.morale_threshold:
+            raise ValueError(
+                "Contented morale threshold must not be below its pressure threshold."
+            )
+        if self.contented_loyalty_threshold < self.loyalty_threshold:
+            raise ValueError(
+                "Contented loyalty threshold must not be below its pressure threshold."
+            )
+        if self.contented_weekly_relief >= self.weekly_delta_cap:
+            raise ValueError(
+                "Contented weekly relief must be smaller than the weekly delta cap."
+            )
+        return self
+
+
 class GrievanceRules(CohortDynamicsModel):
     low_morale_threshold: StrictInt = Field(ge=0, le=100)
     days_before_grievance: StrictInt = Field(gt=0)
@@ -136,6 +171,7 @@ class CohortDynamicsContent(CohortDynamicsModel):
     daily_morale_step: StrictInt = Field(gt=0)
     daily_loyalty_step: StrictInt = Field(gt=0)
     drivers: tuple[MoraleDriver, ...] = Field(min_length=1)
+    unrest_pressure: CohortUnrestPressureRules
     grievances: GrievanceRules
 
     @model_validator(mode="after")

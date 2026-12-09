@@ -9,7 +9,11 @@ from economy import get_yield_for_location
 from animals_content import load_animals_content
 from animals_system import herd_daily_food, recover_district_wildlife
 from calendar_data import calendar_for_day, load_calendar
-from cohort_dynamics import update_cohort_grievances, update_cohort_mood
+from cohort_dynamics import (
+    cohort_unrest_delta,
+    update_cohort_grievances,
+    update_cohort_mood,
+)
 from cohort_system import (
     initialize_settlement_cohorts,
     migration_preferred_tags,
@@ -947,6 +951,20 @@ class SettlementTick:
         )
 
         leader_change = self._check_leader(world, settlement)
+        cohort_unrest_change = None
+        if self.rules_mode == "current":
+            unrest_before = self._int_value(settlement.get("unrest"), 0)
+            unrest_after = self._clamp_stat(
+                unrest_before,
+                cohort_unrest_delta(settlement_cohorts or []),
+                self.rules.weekly.max_stat_change,
+            )
+            settlement["unrest"] = unrest_after
+            cohort_unrest_change = {
+                "before": unrest_before,
+                "delta": unrest_after - unrest_before,
+                "after": unrest_after,
+            }
         abandonment_population = (
             self.rules.starvation.minimum_population_before_abandonment
             if self.rules_mode == "current"
@@ -965,6 +983,8 @@ class SettlementTick:
             },
             "leader": leader_change,
         }
+        if cohort_unrest_change is not None:
+            changes["cohortUnrest"] = cohort_unrest_change
         if established_farms:
             changes["farmsEstablished"] = established_farms
         settlement["populationLastChangedDay"] = day

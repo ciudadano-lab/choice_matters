@@ -51,6 +51,62 @@ def update_cohort_mood(
     return targets_by_cohort
 
 
+def cohort_unrest_delta(
+    cohorts: list[dict[str, Any]],
+    *,
+    content: CohortDynamicsContent | None = None,
+) -> int:
+    dynamics = content or load_cohort_dynamics_content()
+    rules = dynamics.unrest_pressure
+    population = 0
+    weighted_pressure = 0
+    weighted_morale = 0
+    weighted_loyalty = 0
+    grievance_count = 0
+
+    for cohort in sorted(cohorts, key=lambda item: str(item.get("id", ""))):
+        count = cohort.get("count", 1)
+        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+            raise ValueError(
+                f"Cohort {cohort.get('id', '<unknown>')!r} has invalid count."
+            )
+        if count == 0:
+            continue
+        morale = _cohort_stat(cohort, "morale", dynamics.base_target)
+        loyalty = _cohort_stat(cohort, "loyalty", dynamics.base_target)
+        grievances = _cohort_list(cohort, "grievances")
+        grievance_count += len(grievances)
+        pressure = (
+            max(0, rules.morale_threshold - morale) * rules.morale_weight
+            + max(0, rules.loyalty_threshold - loyalty) * rules.loyalty_weight
+            + len(grievances) * rules.grievance_weight
+        )
+        population += count
+        weighted_pressure += count * pressure
+        weighted_morale += count * morale
+        weighted_loyalty += count * loyalty
+
+    if population == 0:
+        return 0
+
+    average_pressure = weighted_pressure // population
+    if average_pressure:
+        return min(
+            rules.weekly_delta_cap,
+            average_pressure // rules.pressure_divisor,
+        )
+
+    average_morale = weighted_morale // population
+    average_loyalty = weighted_loyalty // population
+    if (
+        grievance_count == 0
+        and average_morale >= rules.contented_morale_threshold
+        and average_loyalty >= rules.contented_loyalty_threshold
+    ):
+        return -rules.contented_weekly_relief
+    return 0
+
+
 def cohort_driver_targets(
     cohort: dict[str, Any],
     metrics: dict[str, int],
