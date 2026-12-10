@@ -32,6 +32,7 @@ class CharacterContentModel(BaseModel):
 class CharacterTrait(CharacterContentModel):
     id: str = Field(pattern=_SNAKE_CASE)
     meaning: str = Field(min_length=1)
+    outsider_openness_delta: StrictInt = 0
 
 
 class CharacterRole(CharacterContentModel):
@@ -111,12 +112,18 @@ class CharacterCaps(CharacterContentModel):
         return values
 
 
+class CharacterProjection(CharacterContentModel):
+    max_characters_per_settlement: StrictInt = Field(gt=0)
+    narration_max_length: StrictInt = Field(gt=0)
+
+
 class CharactersContent(CharacterContentModel):
     roles: tuple[CharacterRole, ...] = Field(min_length=1)
     role_references: dict[str, str]
     name_pools: CharacterNamePools
     trait_pools: dict[str, tuple[CharacterTrait, ...]]
     caps: CharacterCaps
+    projection: CharacterProjection
 
     @field_validator("role_references")
     @classmethod

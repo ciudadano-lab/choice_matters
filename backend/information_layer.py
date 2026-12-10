@@ -17,6 +17,10 @@ from cohort_system import (
     cohort_projection_summary,
     cohort_summary_line,
 )
+from character_system import (
+    character_projection_summary,
+    character_summary_line,
+)
 
 
 class InformationLayer:
@@ -546,6 +550,15 @@ class InformationLayer:
             )
             if grievance_line is not None:
                 settlement["cohortGrievanceSummaryLine"] = grievance_line
+            character_summary = character_projection_summary(
+                state.get("characters", []),
+                settlement["id"],
+            )
+            if character_summary:
+                settlement["characterSummary"] = character_summary
+                character_line = character_summary_line(character_summary)
+                if character_line is not None:
+                    settlement["characterSummaryLine"] = character_line
             internal_events = state.get("internalEvents", [])
             if isinstance(internal_events, list):
                 settlement["unrestEvents"] = [
@@ -556,6 +569,10 @@ class InformationLayer:
                             "day",
                             "label",
                             "summary",
+                            "characterName",
+                            "characterRole",
+                            "cohortCharacterName",
+                            "cohortCharacterRole",
                         )
                         if key in event
                     }

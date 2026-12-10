@@ -622,6 +622,20 @@ def test_narration_context_has_a_capped_cohort_summary_for_known_settlements():
         }
         for index in range(5)
     ]
+    world.characters = [{
+        "id": "character_prompt_private_id",
+        "name": "Mara Voss",
+        "settlement_id": settlement["id"],
+        "cohort_id": None,
+        "role": "leader",
+        "tags": [],
+        "traits": ["calm", "pragmatic", "resourceful"],
+        "outsider_openness": 60,
+        "status": "active",
+        "created_day": 1,
+        "departed_day": None,
+        "ordinal": 1,
+    }]
     room["world_state"] = world.to_dict()
     action = StructuredAction("cohort-prompt", "rest", "player_1", "camp")
     result = SimulationResult(
@@ -658,12 +672,53 @@ def test_narration_context_has_a_capped_cohort_summary_for_known_settlements():
         line for line in world_block.splitlines()
         if "Food shortage" in line
     )
+    character_line = next(
+        line for line in world_block.splitlines()
+        if "Characters:" in line
+    )
 
     assert len(summary_text) <= load_cohorts_content().projection.narration_max_length
     assert "\n" not in cohort_line
     assert "severity 3" in grievance_line
     assert "since_day" not in world_block
     assert "amount" not in world_block
+    assert "Leader: Mara Voss" in character_line
+    assert "character_prompt_private_id" not in world_block
+
+
+def test_narration_event_projection_includes_only_compact_character_references():
+    from main import _narration_world_events
+
+    projected = _narration_world_events([{
+        "type": "settlement_unrest_event",
+        "characterId": "character_secret",
+        "characterName": "Mara Voss",
+        "characterRole": "Leader",
+        "cohortCharacterId": "character_cohort_secret",
+        "cohortCharacterName": "Tomas Reed",
+        "cohortCharacterRole": "Cohort representative",
+    }])
+
+    assert projected == [{
+        "type": "settlement_unrest_event",
+        "namedCharacters": "Leader Mara Voss; Cohort representative Tomas Reed",
+    }]
+
+
+def test_unrest_event_narration_line_keeps_character_names_whole_at_cap():
+    from characters_content import load_characters_content
+    from main import _unrest_event_narration_line
+
+    line = _unrest_event_narration_line({
+        "label": "Riot",
+        "characterName": "Mara Voss",
+        "characterRole": "Leader",
+        "cohortCharacterName": "Tomas " + "Reed " * 40,
+        "cohortCharacterRole": "Cohort representative",
+    })
+
+    assert line == "Riot: Leader Mara Voss"
+    assert len(line) <= load_characters_content().projection.narration_max_length
 
 
 def test_merge_state_validates_thread_links_and_keeps_old_threads_unchanged():

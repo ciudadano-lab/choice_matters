@@ -84,6 +84,74 @@ def test_only_well_known_settlements_receive_capped_cohort_summaries():
     assert "unseen_settlement" not in by_id
 
 
+def test_character_summaries_are_known_only_and_full_list_is_removed_from_client():
+    from main import build_client_state
+
+    world = WorldState.from_dict({
+        "players": [{"id": "player_1"}, {"id": "player_2"}],
+        "locations": [{"id": "school", "name": "School"}],
+        "settlements": [
+            {"id": "school_settlement", "location_id": "school", "population": 30},
+            {"id": "hidden_settlement", "location_id": "school", "population": 20},
+        ],
+    })
+    world.characters = [
+        {
+            "id": "character_known",
+            "name": "Mara Voss",
+            "settlement_id": "school_settlement",
+            "cohort_id": None,
+            "role": "leader",
+            "tags": [],
+            "traits": ["calm", "pragmatic", "resourceful"],
+            "outsider_openness": 60,
+            "status": "active",
+            "created_day": 1,
+            "departed_day": None,
+            "ordinal": 1,
+        },
+        {
+            "id": "character_hidden",
+            "name": "Tomas Reed",
+            "settlement_id": "hidden_settlement",
+            "cohort_id": None,
+            "role": "leader",
+            "tags": [],
+            "traits": ["cautious", "suspicious", "stubborn"],
+            "outsider_openness": 40,
+            "status": "active",
+            "created_day": 1,
+            "departed_day": None,
+            "ordinal": 1,
+        },
+    ]
+    layer = InformationLayer()
+    layer.discover_settlement(
+        world,
+        player_id="player_1",
+        settlement_id="school_settlement",
+        level="known",
+    )
+    room = {
+        "players": {"1": {}, "2": {}},
+        "world_state": world.to_dict(),
+    }
+
+    first_client = build_client_state(room, 1)["world_state"]
+    second_client = build_client_state(room, 2)["world_state"]
+    known_summary = first_client["settlements"][0]["characterSummary"]
+
+    assert "characters" not in first_client
+    assert "characters" not in second_client
+    assert known_summary == [{
+        "name": "Mara Voss",
+        "role": "Leader",
+        "traits": ["calm", "pragmatic", "resourceful"],
+    }]
+    assert "Tomas Reed" not in str(first_client)
+    assert second_client["settlements"] == []
+
+
 def test_information_layer_reveals_only_credible_information():
     world_state = WorldState.from_dict(
         {
@@ -570,6 +638,9 @@ def test_unrest_events_are_projected_only_for_known_settlements():
                 "eventId": "riot",
                 "label": "Riot",
                 "summary": "Tension was vented.",
+                "characterId": "character_private",
+                "characterName": "Mara Voss",
+                "characterRole": "Leader",
             },
             {
                 "type": "settlement_unrest_event",
@@ -600,7 +671,11 @@ def test_unrest_events_are_projected_only_for_known_settlements():
         "day": 10,
         "label": "Riot",
         "summary": "Tension was vented.",
+        "characterName": "Mara Voss",
+        "characterRole": "Leader",
     }]
+    assert "character_private" not in str(known_state)
+    assert "characters" not in known_state
     assert [
         event["eventId"]
         for event in known_state["internalEvents"]

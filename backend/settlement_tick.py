@@ -14,6 +14,12 @@ from cohort_dynamics import (
     update_cohort_grievances,
     update_cohort_mood,
 )
+from character_system import (
+    ensure_character,
+    role_reference,
+    role_label,
+    update_character_lifecycle,
+)
 from cohort_system import (
     initialize_settlement_cohorts,
     migration_preferred_tags,
@@ -113,6 +119,17 @@ class SettlementTick:
                 if self.rules_mode == "current"
                 else None
             )
+            active_characters_by_settlement: dict[str, list[dict[str, Any]]] = {}
+            if self.rules_mode == "current":
+                for character in world.characters:
+                    if (
+                        isinstance(character, dict)
+                        and character.get("status") == "active"
+                    ):
+                        active_characters_by_settlement.setdefault(
+                            str(character.get("settlement_id", "")),
+                            [],
+                        ).append(character)
             if self.rules_mode == "current":
                 recover_district_wildlife(world.cityLayout)
             for settlement in sorted(
@@ -121,12 +138,43 @@ class SettlementTick:
             ):
                 before_needs = set(settlement.get("needs", []))
                 before_status = settlement.get("status")
+                before_population = self._int_value(
+                    settlement.get("population"),
+                    0,
+                )
                 reasons = self._tick_settlement(
                     world,
                     settlement,
                     day,
                     cohorts_by_settlement=cohorts_by_settlement,
                 )
+                population_changed = before_population != self._int_value(
+                    settlement.get("population"),
+                    0,
+                )
+                lifecycle_changed = before_status != settlement.get("status")
+                has_active_characters = bool(
+                    active_characters_by_settlement.get(
+                        str(settlement.get("id", "")),
+                    )
+                )
+                if (
+                    self.rules_mode == "current"
+                    and has_active_characters
+                    and (
+                        population_changed
+                        or lifecycle_changed
+                        or (
+                            settlement.get("status") == "abandoned"
+                            and day == day_start
+                        )
+                    )
+                ):
+                    update_character_lifecycle(
+                        world,
+                        settlement,
+                        day=day,
+                    )
                 needs_changed = before_needs != set(settlement.get("needs", []))
                 status_changed = before_status != settlement.get("status")
                 weekly = day % self.rules.weekly.interval_days == 0
@@ -1123,6 +1171,23 @@ class SettlementTick:
             if roll >= event.base_chance:
                 continue
 
+            leader = ensure_character(
+                world,
+                settlement,
+                role_reference("settlement_leader"),
+                day=day,
+            )
+            representative = (
+                ensure_character(
+                    world,
+                    settlement,
+                    role_reference("cohort_representative"),
+                    affected_cohorts[0],
+                    day=day,
+                )
+                if affected_cohorts
+                else None
+            )
             effects = event.effects
             settlement["unrest"] = max(
                 0,
@@ -1241,6 +1306,7 @@ class SettlementTick:
                 <= self.rules.starvation.minimum_population_before_abandonment
             ):
                 settlement["status"] = "abandoned"
+            update_character_lifecycle(world, settlement, day=day)
 
             record = {
                 "type": "settlement_unrest_event",
@@ -1250,15 +1316,40 @@ class SettlementTick:
                 "label": event.label,
                 "summary": event.summary,
             }
+            if leader is not None:
+                record.update({
+                    "characterId": leader["id"],
+                    "characterName": leader["name"],
+                    "characterRole": role_label(leader["role"]),
+                })
+            if representative is not None:
+                record.update({
+                    "cohortCharacterId": representative["id"],
+                    "cohortCharacterName": representative["name"],
+                    "cohortCharacterRole": role_label(representative["role"]),
+                })
             if not isinstance(world.internalEvents, list):
                 raise ValueError("World internalEvents must be a list.")
             world.internalEvents.append(record)
-            return {
+            result = {
                 "eventId": event.id,
                 "label": event.label,
                 "populationLoss": population_loss,
                 "unrest": settlement["unrest"],
             }
+            if leader is not None:
+                result.update({
+                    "characterId": leader["id"],
+                    "characterName": leader["name"],
+                    "characterRole": role_label(leader["role"]),
+                })
+            if representative is not None:
+                result.update({
+                    "cohortCharacterId": representative["id"],
+                    "cohortCharacterName": representative["name"],
+                    "cohortCharacterRole": role_label(representative["role"]),
+                })
+            return result
         return None
 
     @staticmethod

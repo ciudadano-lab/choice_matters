@@ -489,7 +489,15 @@ def build_client_state(state: dict, recipient_slot: int | None) -> dict:
                 and str(event.get("settlementId", "")) not in known_settlement_ids
             )
         ]
+    for event_collection_name in ("internalEvents", "activeEvents"):
+        event_collection = world.get(event_collection_name)
+        if isinstance(event_collection, list):
+            for event in event_collection:
+                if isinstance(event, dict):
+                    event.pop("characterId", None)
+                    event.pop("cohortCharacterId", None)
     world.pop("cohorts", None)
+    world.pop("characters", None)
     world_players = []
     for player in world.get("players", []):
         if recipient_slot is not None and player.get("id") == f"player_{recipient_slot}":
@@ -1226,6 +1234,77 @@ async def _parse_action_with_llm(
         return action, parse_error, raw_response, feasibility, None
 
 
+def _narration_world_events(events: Any) -> list[dict[str, Any]]:
+    if not isinstance(events, list):
+        return []
+    from characters_content import load_characters_content
+
+    maximum = load_characters_content().projection.narration_max_length
+    result = []
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        projected = {
+            key: value
+            for key, value in event.items()
+            if key not in {
+                "characterId",
+                "cohortCharacterId",
+                "characterName",
+                "characterRole",
+                "cohortCharacterName",
+                "cohortCharacterRole",
+            }
+        }
+        references = []
+        for name_key, role_key in (
+            ("characterName", "characterRole"),
+            ("cohortCharacterName", "cohortCharacterRole"),
+        ):
+            name = event.get(name_key)
+            role = event.get(role_key)
+            if isinstance(name, str) and isinstance(role, str):
+                references.append(f"{role} {name}")
+        included = []
+        for reference in references:
+            candidate = "; ".join([*included, reference])
+            if len(candidate) > maximum:
+                break
+            included.append(reference)
+        if included:
+            projected["namedCharacters"] = "; ".join(included)
+        result.append(projected)
+    return result
+
+
+def _unrest_event_narration_line(event: dict[str, Any]) -> str | None:
+    from characters_content import load_characters_content
+
+    label = event.get("label")
+    if not isinstance(label, str):
+        return None
+    maximum = load_characters_content().projection.narration_max_length
+    prefix = f"{label}: "
+    references = []
+    for name_key, role_key in (
+        ("characterName", "characterRole"),
+        ("cohortCharacterName", "cohortCharacterRole"),
+    ):
+        name = event.get(name_key)
+        role = event.get(role_key)
+        if isinstance(name, str) and isinstance(role, str):
+            references.append(f"{role} {name}")
+    included = []
+    for reference in references:
+        candidate = prefix + "; ".join([*included, reference])
+        if len(candidate) > maximum:
+            break
+        included.append(reference)
+    if not included:
+        return None
+    return prefix + "; ".join(included)
+
+
 def _build_ai_narration_prompt(player_num: int, room_state: dict, action: StructuredAction, result: Any, user_text: str, interaction_target: int | None = None) -> str:
     base_prompt = build_system_prompt(player_num, room_state, interaction_target=interaction_target)
     actor_id = f"player_{player_num}"
@@ -1252,6 +1331,16 @@ def _build_ai_narration_prompt(player_num: int, room_state: dict, action: Struct
             settlement_lines.append(f"  {item['cohortSummaryLine']}")
         if isinstance(item.get("cohortGrievanceSummaryLine"), str):
             settlement_lines.append(f"  {item['cohortGrievanceSummaryLine']}")
+        if isinstance(item.get("characterSummaryLine"), str):
+            settlement_lines.append(f"  {item['characterSummaryLine']}")
+        unrest_events = item.get("unrestEvents", [])
+        if isinstance(unrest_events, list):
+            settlement_lines.extend(
+                f"  {_unrest_event_narration_line(event)}"
+                for event in unrest_events
+                if isinstance(event, dict)
+                and _unrest_event_narration_line(event) is not None
+            )
     npc_lines = [
         f"- {item['name']} [{item['id']}] (role: {item['role']}; status: {item['status']})"
         for item in known_world["npcs"]
@@ -1293,7 +1382,7 @@ def _build_ai_narration_prompt(player_num: int, room_state: dict, action: Struct
         f"outcomeTier: {getattr(result, 'outcomeTier', 'success')}",
         f"socialOutcome: {getattr(result, 'socialOutcome', {})}",
         f"informationDiscovered: {result.informationDiscovered}",
-        f"worldEventsTriggered: {result.worldEventsTriggered}",
+        f"worldEventsTriggered: {_narration_world_events(result.worldEventsTriggered)}",
     ]
     plan_reasons = getattr(result, "planReasons", [])
     if plan_reasons:

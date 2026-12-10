@@ -110,6 +110,52 @@ def test_unrest_event_content_has_required_events_and_is_deterministic():
     assert first_world.settlements[0]["unrest"] < 100
     assert first_world.cohorts[0]["grievances"][0]["severity"] == 2
     assert len(first_world.internalEvents) == 1
+    assert first_event["characterName"] == first_world.characters[0]["name"]
+    assert first_event["cohortCharacterName"] == first_world.characters[1]["name"]
+
+
+def test_unrest_event_still_fires_when_character_caps_block_creation(monkeypatch):
+    import character_system
+
+    content = character_system.load_characters_content()
+    monkeypatch.setattr(
+        character_system,
+        "load_characters_content",
+        lambda: content.model_copy(update={
+            "caps": content.caps.model_copy(update={"max_active_total": 1}),
+        }),
+    )
+    world = _world()
+    world.characters = [{
+        "id": "character_existing",
+        "name": "Already Active",
+        "settlement_id": "other_settlement",
+        "cohort_id": None,
+        "role": "leader",
+        "tags": [],
+        "traits": ["calm", "pragmatic", "resourceful"],
+        "outsider_openness": 50,
+        "status": "active",
+        "created_day": 1,
+        "departed_day": None,
+        "ordinal": 1,
+    }]
+    tick = SettlementTick(5, rules="current")
+    _only_event(tick, "riot")
+    monkeypatch.setattr(tick, "_hash_fraction", lambda _namespace: 0.0)
+
+    result = tick._apply_unrest_event(
+        world,
+        world.settlements[0],
+        world.cohorts,
+        day=7,
+    )
+
+    assert result is not None
+    assert result["eventId"] == "riot"
+    assert "characterName" not in result
+    assert "cohortCharacterName" not in result
+    assert len(world.internalEvents) == 1
 
 
 def test_large_settlement_can_riot_and_have_departures(monkeypatch):

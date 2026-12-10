@@ -75,19 +75,19 @@
   },
   "trait_pools": {
     "temperament": [
-      {"id": "calm", "meaning": "Keeps a steady manner under pressure."},
-      {"id": "hot_headed", "meaning": "Reacts quickly and forcefully."},
-      {"id": "cautious", "meaning": "Prefers to assess risks before acting."}
+      {"id": "calm", "meaning": "Keeps a steady manner under pressure.", "outsider_openness_delta": 2},
+      {"id": "hot_headed", "meaning": "Reacts quickly and forcefully.", "outsider_openness_delta": -3},
+      {"id": "cautious", "meaning": "Prefers to assess risks before acting.", "outsider_openness_delta": -1}
     ],
     "outlook": [
-      {"id": "trusting", "meaning": "Tends to give others the benefit of the doubt."},
-      {"id": "suspicious", "meaning": "Looks for risks in unfamiliar situations."},
-      {"id": "pragmatic", "meaning": "Favors practical choices over ideals."}
+      {"id": "trusting", "meaning": "Tends to give others the benefit of the doubt.", "outsider_openness_delta": 5},
+      {"id": "suspicious", "meaning": "Looks for risks in unfamiliar situations.", "outsider_openness_delta": -5},
+      {"id": "pragmatic", "meaning": "Favors practical choices over ideals.", "outsider_openness_delta": 0}
     ],
     "skill_leaning": [
-      {"id": "resourceful", "meaning": "Finds useful ways to work with what is available."},
-      {"id": "stubborn", "meaning": "Persists with a chosen course despite resistance."},
-      {"id": "charismatic", "meaning": "Communicates in a way that draws attention."}
+      {"id": "resourceful", "meaning": "Finds useful ways to work with what is available.", "outsider_openness_delta": 0},
+      {"id": "stubborn", "meaning": "Persists with a chosen course despite resistance.", "outsider_openness_delta": -1},
+      {"id": "charismatic", "meaning": "Communicates in a way that draws attention.", "outsider_openness_delta": 2}
     ]
   },
   "caps": {
@@ -98,5 +98,9 @@
       "4": 12
     },
     "max_active_total": 128
+  },
+  "projection": {
+    "max_characters_per_settlement": 5,
+    "narration_max_length": 140
   }
 }

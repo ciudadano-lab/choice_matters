@@ -646,7 +646,12 @@ class SimulationEngine:
         elif action.actionType == "slaughter":
             result = self._resolve_slaughter(state, action)
         elif action.actionType == "join_settlement":
-            result = self._resolve_join_settlement(state, action, chain)
+            result = self._resolve_join_settlement(
+                state,
+                action,
+                chain,
+                rules=rules,
+            )
         elif action.actionType == "leave_settlement":
             result = self._resolve_leave_settlement(state, action)
         else:
@@ -2382,6 +2387,8 @@ class SimulationEngine:
         state: dict[str, Any],
         action: StructuredAction,
         chain: ChainResult,
+        *,
+        rules: Literal["legacy", "current"] = "legacy",
     ) -> dict[str, Any]:
         settlement_id = resolve_settlement_id(state, action.target)
         player = self._get_player(state, action.actor)
@@ -2410,7 +2417,7 @@ class SimulationEngine:
                 day=day,
                 role_tags=role_tags,
             )
-            return {
+            result = {
                 "timeConsumed": action.timeCost,
                 "resourceChanges": {},
                 "playerStatusChanges": [],
@@ -2435,43 +2442,85 @@ class SimulationEngine:
                 }],
                 "_membershipJoinAccepted": True,
             }
+        else:
+            cooldown_until = set_rejected_join_cooldown(
+                player,
+                settlement_id,
+                current_day=day,
+            )
+            attention_delta = apply_rejected_attention(settlement, action.actor)
+            offered_items = offered_item_names(action)
+            item_text = (
+                f" The offered items ({', '.join(offered_items)}) were returned."
+                if offered_items
+                else ""
+            )
+            result = {
+                "timeConsumed": action.timeCost,
+                "resourceChanges": {},
+                "playerStatusChanges": [],
+                "locationChanges": [],
+                "encounterProbability": 0.0,
+                "factionRelationshipChanges": [],
+                "informationDiscovered": [{
+                    "id": f"membership_{action.actionId}",
+                    "content": (
+                        f"{settlement.get('name', settlement_id)} declined the offer."
+                        f"{item_text}"
+                    ),
+                }],
+                "worldEventsTriggered": [{
+                    "type": "settlement_membership",
+                    "outcome": "rejected",
+                    "settlementId": settlement_id,
+                    "offeredItemsReturned": offered_items,
+                    "cooldownUntilDay": cooldown_until,
+                    "attentionDelta": attention_delta,
+                }],
+                "_membershipJoinAccepted": False,
+            }
+        if rules == "current":
+            if not acceptance.triggered:
+                cohorts = state.setdefault("cohorts", [])
+                if not isinstance(cohorts, list):
+                    raise ValueError("World cohorts must be a list.")
+                if not any(
+                    isinstance(cohort, dict)
+                    and str(cohort.get("settlement_id", "")) == settlement_id
+                    for cohort in cohorts
+                ):
+                    initialize_settlement_cohorts(
+                        state,
+                        settlement,
+                        cohorts,
+                    )
+            from character_system import (
+                ensure_character,
+                role_label,
+                role_reference,
+            )
 
-        cooldown_until = set_rejected_join_cooldown(
-            player,
-            settlement_id,
-            current_day=day,
-        )
-        attention_delta = apply_rejected_attention(settlement, action.actor)
-        offered_items = offered_item_names(action)
-        item_text = (
-            f" The offered items ({', '.join(offered_items)}) were returned."
-            if offered_items
-            else ""
-        )
-        return {
-            "timeConsumed": action.timeCost,
-            "resourceChanges": {},
-            "playerStatusChanges": [],
-            "locationChanges": [],
-            "encounterProbability": 0.0,
-            "factionRelationshipChanges": [],
-            "informationDiscovered": [{
-                "id": f"membership_{action.actionId}",
-                "content": (
-                    f"{settlement.get('name', settlement_id)} declined the offer."
-                    f"{item_text}"
-                ),
-            }],
-            "worldEventsTriggered": [{
-                "type": "settlement_membership",
-                "outcome": "rejected",
-                "settlementId": settlement_id,
-                "offeredItemsReturned": offered_items,
-                "cooldownUntilDay": cooldown_until,
-                "attentionDelta": attention_delta,
-            }],
-            "_membershipJoinAccepted": False,
-        }
+            gatekeeper = ensure_character(
+                state,
+                settlement,
+                role_reference("join_gatekeeper"),
+                day=day,
+            )
+            if gatekeeper is not None:
+                membership_event = next(
+                    (
+                        event for event in result["worldEventsTriggered"]
+                        if event.get("type") == "settlement_membership"
+                    ),
+                    None,
+                )
+                if membership_event is not None:
+                    membership_event.update({
+                        "characterId": gatekeeper["id"],
+                        "characterName": gatekeeper["name"],
+                        "characterRole": role_label(gatekeeper["role"]),
+                    })
+        return result
 
     def _resolve_leave_settlement(
         self,

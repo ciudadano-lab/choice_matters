@@ -276,6 +276,7 @@ def test_join_rejects_unknown_settlement_without_state_change():
     assert result.updatedWorldState == before
     assert state == before
     assert result.rollLog == []
+    assert result.updatedWorldState.get("characters", []) == []
 
 
 def test_join_rejects_abandoned_settlement_without_state_change():
@@ -294,6 +295,7 @@ def test_join_rejects_abandoned_settlement_without_state_change():
     assert result.updatedWorldState == before
     assert state == before
     assert result.rollLog == []
+    assert result.updatedWorldState.get("characters", []) == []
 
 
 def test_settlement_pressure_reduces_join_chance_for_starving_and_full_settlements():
@@ -479,6 +481,14 @@ def test_join_success_consumes_and_credits_offerings_and_grants_joiner_standing(
     assert membership["left_day"] is None
     assert player["inventory"] == []
     assert result.updatedWorldState["settlements"][0]["stores"]["food"] == 5
+    gatekeeper_event = result.worldEventsTriggered[0]
+    gatekeeper = next(
+        character
+        for character in result.updatedWorldState["characters"]
+        if character["id"] == gatekeeper_event["characterId"]
+    )
+    assert gatekeeper_event["characterName"] == gatekeeper["name"]
+    assert gatekeeper_event["characterRole"] == "Gatekeeper"
 
 
 def test_rejected_join_returns_items_preserves_other_standing_and_records_only_cooldown():
@@ -515,6 +525,13 @@ def test_rejected_join_returns_items_preserves_other_standing_and_records_only_c
     assert first.updatedWorldState["settlements"][0]["attention_by_player"][
         "player_1"
     ] == load_membership_content().rejected_attention_delta
+    rejected_event = first.worldEventsTriggered[0]
+    assert rejected_event["outcome"] == "rejected"
+    assert any(
+        character["id"] == rejected_event["characterId"]
+        and character["name"] == rejected_event["characterName"]
+        for character in first.updatedWorldState["characters"]
+    )
 
     cooled_down = SimulationEngine(seed=1).apply(
         first.updatedWorldState,
@@ -534,6 +551,32 @@ def test_rejected_join_returns_items_preserves_other_standing_and_records_only_c
     )
     assert not retry.rejected
     assert retry.rollLog
+
+
+def test_rolled_rejection_initializes_cohort_for_gatekeeper_but_pre_roll_rejection_does_not():
+    state = _state(openness=0)
+    state["cohorts"] = []
+    action = _action(action_id="join-rejected-first-day")
+    result = _apply_with_outcome(state, action, accepted=False)
+
+    assert result.rejected is False
+    gatekeeper_event = result.worldEventsTriggered[0]
+    assert gatekeeper_event["outcome"] == "rejected"
+    assert gatekeeper_event["characterName"]
+    assert result.updatedWorldState["cohorts"]
+    assert any(
+        character["id"] == gatekeeper_event["characterId"]
+        for character in result.updatedWorldState["characters"]
+    )
+
+    state["playerKnownWorld"]["players"]["player_1"]["settlements"] = {}
+    pre_roll_rejection = SimulationEngine(seed=12).apply(
+        state,
+        action,
+        rules="current",
+    )
+    assert pre_roll_rejection.rejected is True
+    assert pre_roll_rejection.updatedWorldState.get("characters", []) == []
 
 
 def test_leave_freezes_standing_and_rejoin_reuses_membership_with_joiner_grant():
@@ -624,6 +667,7 @@ def test_legacy_and_old_room_load_do_not_invent_membership_keys():
 
     assert legacy.rejected is True
     assert "memberships" not in legacy.updatedWorldState["players"][0]
+    assert legacy.updatedWorldState.get("characters", []) == []
 
     old_room = WorldState.from_dict({
         "players": [{"id": "player_1"}],
