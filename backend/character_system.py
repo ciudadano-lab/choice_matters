@@ -31,6 +31,31 @@ def role_reference(reference: str) -> str:
     return load_characters_content().role_references[reference]
 
 
+def get_settlement_leader(
+    world: Any,
+    settlement: dict[str, Any],
+) -> dict[str, Any] | None:
+    settlement_id = settlement.get("id")
+    if not isinstance(settlement_id, str):
+        return None
+    leader_role = role_reference("settlement_leader")
+    characters = _value(world, "characters", [])
+    if not isinstance(characters, list):
+        return None
+    leaders = sorted(
+        (
+            character
+            for character in characters
+            if isinstance(character, dict)
+            and character.get("settlement_id") == settlement_id
+            and character.get("role") == leader_role
+            and character.get("status") == "active"
+        ),
+        key=lambda character: str(character.get("id", "")),
+    )
+    return leaders[0] if leaders else None
+
+
 def _settlement_id(settlement: dict[str, Any]) -> str:
     settlement_id = settlement.get("id")
     if not isinstance(settlement_id, str) or not settlement_id:

@@ -434,6 +434,47 @@ def test_player_scoped_discoveries_and_location_reports_do_not_leak():
     assert "attention_by_player" not in player_b_world["settlements"][0]
 
 
+def test_known_independent_settlement_projects_its_named_leader():
+    world = WorldState.from_dict({
+        "players": [{"id": "player_1", "location": "school"}],
+        "locations": [{"id": "school", "name": "School"}],
+        "settlements": [{
+            "id": "independent_settlement",
+            "name": "Independent Camp",
+            "location_id": "school",
+            "faction_id": None,
+            "population": 10,
+        }],
+        "characters": [{
+            "id": "character_leader",
+            "settlement_id": "independent_settlement",
+            "role": "leader",
+            "name": "Rae",
+            "status": "active",
+            "traits": [],
+        }],
+    })
+    layer = InformationLayer()
+    layer.discover_settlement(
+        world,
+        player_id="player_1",
+        settlement_id="independent_settlement",
+        level="known",
+    )
+
+    settlement = layer.get_player_known_world(
+        world,
+        player_id="player_1",
+    )["settlements"][0]
+
+    assert settlement["faction_id"] is None
+    assert settlement["characterSummary"] == [{
+        "name": "Rae",
+        "role": "Leader",
+        "traits": [],
+    }]
+
+
 def test_discovery_levels_are_monotonic_and_control_visible_fields():
     world = WorldState.from_dict({
         "players": [{"id": "player_1"}],

@@ -19,6 +19,7 @@ from animals_system import (
 from calendar_data import calendar_for_day
 from calendar_data import update_calendar_fields
 from cohort_system import initialize_settlement_cohorts
+from character_system import get_settlement_leader
 from economy import apply_action_yield, cap_resource_stores, get_health_recovery_config
 from crops_content import load_crops_content
 from farm_system import crop_fit, farm_quality, resolve_farm_size, stable_farm_id
@@ -2181,6 +2182,12 @@ class SimulationEngine:
                 "foundedDay": int(state.get("currentDay", 1)),
                 "founderId": action.actor,
             }
+            if rules == "legacy":
+                settlement_record["faction_id"] = "faction_survivors"
+                # Preserve the legacy normalized record shape.
+                settlement_record["leader_npc_id"] = None
+            else:
+                settlement_record["faction_id"] = None
             settlements.append(settlement_record)
         if rules == "current":
             cohorts = state.setdefault("cohorts", [])
@@ -2305,8 +2312,7 @@ class SimulationEngine:
             "foundedDay": day,
             "founded_day": day,
             "founderId": action.actor,
-            "faction_id": "faction_survivors",
-            "leader_npc_id": None,
+            "faction_id": None,
             "morale": defaults.morale,
             "unrest": defaults.unrest,
             "defense": defaults.defense,
@@ -2702,7 +2708,10 @@ class SimulationEngine:
                 continue
             handler_name = EFFECT_HANDLER_NAMES[effect.type]
             handler = getattr(self, handler_name)
-            if handler_name == "_effect_change_settlement_stat":
+            if handler_name in {
+                "_effect_change_settlement_stat",
+                "_effect_change_npc_loyalty",
+            }:
                 handler(state, action, result, effect, additive, rules=rules)
             else:
                 handler(state, action, result, effect, additive)
@@ -2727,7 +2736,10 @@ class SimulationEngine:
             if effect.rules not in {"all", "current"}:
                 continue
             handler = getattr(self, EFFECT_HANDLER_NAMES[effect.type])
-            handler(state, action, result, effect, True)
+            if EFFECT_HANDLER_NAMES[effect.type] == "_effect_change_npc_loyalty":
+                handler(state, action, result, effect, True, rules="current")
+            else:
+                handler(state, action, result, effect, True)
 
         if result["resourceChanges"]:
             resources = state.setdefault("resources", {})
@@ -2976,13 +2988,24 @@ class SimulationEngine:
     def _effect_change_npc_loyalty(
         self, state: dict[str, Any], action: StructuredAction, result: dict[str, Any],
         effect: Any, additive: bool,
+        *,
+        rules: Literal["legacy", "current"] = "current",
     ) -> None:
         if effect.amount is None:
             raise ValueError(f"{action.actionType}: change_npc_loyalty requires amount")
         npc_id = effect.npc_id
         if npc_id == "settlement_leader":
             settlement = self._settlement_for_effect(state, action, effect.settlement_id)
-            npc_id = settlement.get("leader_npc_id") if settlement else None
+            if rules == "current":
+                leader = (
+                    get_settlement_leader(state, settlement)
+                    if settlement is not None
+                    else None
+                )
+                npc_id = leader.get("id") if leader is not None else None
+            else:
+                # Deprecated: legacy rules still read saved settlement leader ids.
+                npc_id = settlement.get("leader_npc_id") if settlement else None
         elif npc_id == "faction_leader":
             faction = next(
                 (

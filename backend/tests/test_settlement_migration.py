@@ -1,6 +1,7 @@
 import copy
 
 from cohort_system import initialize_settlement_cohorts
+from character_system import ensure_character, get_settlement_leader
 from settlement_tick import SettlementTick
 from crops_content import load_crops_content
 from world_content import SettlementTierRule, load_world_content
@@ -50,6 +51,76 @@ def test_settlement_tiers_follow_loaded_content():
         2,
         3,
     ]
+
+
+def test_independent_settlement_ticks_without_affecting_faction_population():
+    world = _migration_world(population=18, food=100, water=100)
+    world.factions = [{
+        "id": "faction_survivors",
+        "population": 50,
+        "roaming_population": 50,
+    }]
+    world.settlements[0]["faction_id"] = None
+
+    SettlementTick(42, rules="current").advance_days(
+        world,
+        30,
+        first_day=2,
+    )
+
+    assert world.settlements[0]["faction_id"] is None
+    assert world.factions[0]["population"] == 50
+
+
+def test_current_leader_replacement_uses_named_characters_and_preserves_old_save_fields():
+    world = _migration_world()
+    settlement = world.settlements[0]
+    initialize_settlement_cohorts(world, settlement, world.cohorts)
+    assert SettlementTick(42, rules="current")._check_leader(
+        world,
+        settlement,
+    ) is None
+
+    first_leader = ensure_character(
+        world,
+        settlement,
+        "leader",
+        day=1,
+    )
+    assert first_leader is not None
+    first_leader["status"] = "departed"
+    change = SettlementTick(42, rules="current")._check_leader(
+        world,
+        settlement,
+    )
+    replacement = get_settlement_leader(world, settlement)
+
+    assert change == {
+        "previous": first_leader["id"],
+        "replacement": replacement["id"] if replacement else None,
+        "reason": "current_leader_unavailable",
+    }
+    assert replacement is not None
+    assert replacement["id"] != first_leader["id"]
+    assert "leader_npc_id" not in settlement
+
+    legacy = _migration_world()
+    legacy.settlements[0]["faction_id"] = "faction_survivors"
+    legacy.settlements[0]["leader_npc_id"] = "npc_legacy_leader"
+    legacy.npcs = {
+        "npc_legacy_leader": {
+            "id": "npc_legacy_leader",
+            "faction_id": "faction_survivors",
+            "status": "alive",
+        },
+    }
+    restored = WorldState.from_dict(legacy.to_dict())
+    assert restored.settlements[0]["faction_id"] == "faction_survivors"
+    assert restored.settlements[0]["leader_npc_id"] == "npc_legacy_leader"
+    assert SettlementTick(42, rules="legacy")._check_leader(
+        restored,
+        restored.settlements[0],
+    ) is None
 
 
 def test_current_migration_is_deterministic_and_keeps_fractional_group_credit():

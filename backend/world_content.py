@@ -252,8 +252,7 @@ class SettlementSeed(StrictContentModel):
     id: str
     name: str
     location_type: str
-    faction_id: str
-    leader_npc_id: str
+    faction_id: str | None = None
     population: StrictInt = Field(ge=0)
     morale: StrictInt = Field(ge=0, le=100)
     unrest: StrictInt = Field(ge=0, le=100)
@@ -475,13 +474,12 @@ class WorldContent(StrictContentModel):
                 raise ValueError(f"{faction.id}: faction dispositions must be between -100 and 100")
 
         for settlement in self.settlements.settlements:
-            if settlement.faction_id not in faction_ids:
+            if (
+                settlement.faction_id is not None
+                and settlement.faction_id not in faction_ids
+            ):
                 raise ValueError(
                     f"{settlement.id}: references an unknown faction"
-                )
-            if settlement.leader_npc_id not in npc_ids:
-                raise ValueError(
-                    f"{settlement.id}: leader_npc_id references an unknown NPC"
                 )
 
         for npc in self.npcs.npcs:

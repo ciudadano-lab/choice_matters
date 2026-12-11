@@ -454,9 +454,15 @@ def test_current_social_and_settlement_actions_change_registry_state():
             "morale": 50,
             "stores": {"food": 4},
             "faction_id": "faction_survivors",
-            "leader_npc_id": "npc_leader",
         }],
         "npcs": {"npc_leader": {"id": "npc_leader", "loyalty": 50}},
+        "characters": [{
+            "id": "character_settlement_leader",
+            "settlement_id": "town_settlement",
+            "role": "leader",
+            "status": "active",
+            "loyalty": 50,
+        }],
         "resources": {"food": 10, "water": 10},
     }
 
@@ -474,7 +480,8 @@ def test_current_social_and_settlement_actions_change_registry_state():
 
     negotiated = resolve("negotiate")
     assert negotiated["settlements"][0]["morale"] == 51
-    assert negotiated["npcs"]["npc_leader"]["loyalty"] == 51
+    assert negotiated["characters"][0]["loyalty"] == 50
+    assert negotiated["npcs"]["npc_leader"]["loyalty"] == 50
 
     traded = resolve("trade")
     assert traded["settlements"][0]["stores"]["food"] == 5
@@ -486,7 +493,8 @@ def test_current_social_and_settlement_actions_change_registry_state():
         for cohort in recruited["cohorts"]
         if cohort["settlement_id"] == "town_settlement"
     ) == 21
-    assert recruited["npcs"]["npc_leader"]["loyalty"] == 51
+    assert recruited["characters"][0]["loyalty"] == 50
+    assert recruited["npcs"]["npc_leader"]["loyalty"] == 50
 
     mission = resolve("send_mission")
     assert mission["factions"][0]["player_dispositions"]["player_1"] == 1
@@ -495,12 +503,29 @@ def test_current_social_and_settlement_actions_change_registry_state():
     founded = resolve("establish_settlement", target="camp", action_id="new-camp")
     created = next(item for item in founded["settlements"] if item["id"] == "new-camp")
     assert created["morale"] == 51
+    assert created["faction_id"] is None
+    assert "leader_npc_id" not in created
     assert sum(
         cohort["count"]
         for cohort in founded["cohorts"]
         if cohort["settlement_id"] == created["id"]
     ) == created["population"]
     assert founded["npcs"]["npc_leader"]["loyalty"] == 51
+
+    old_save = copy.deepcopy(initial)
+    old_save["characters"] = []
+    old_save["settlements"][0]["leader_npc_id"] = "npc_leader"
+    no_named_leader = SimulationEngine(seed=1).apply(
+        old_save,
+        StructuredAction(
+            actionId="no-named-leader",
+            actionType="negotiate",
+            actor="player_1",
+            target="town",
+        ),
+        rules="current",
+    ).updatedWorldState
+    assert no_named_leader["npcs"]["npc_leader"]["loyalty"] == 50
 
 
 def test_send_mission_changes_the_target_players_faction_disposition():
@@ -954,6 +979,8 @@ def test_current_free_cell_founding_creates_a_discovered_site_and_preserves_old_
     assert site["environment"]
     assert settlement["location_id"] == site["id"]
     assert settlement["founderId"] == "player_1"
+    assert settlement["faction_id"] is None
+    assert "leader_npc_id" not in settlement
     founder_membership = result.updatedWorldState["players"][0]["memberships"][
         settlement["id"]
     ]

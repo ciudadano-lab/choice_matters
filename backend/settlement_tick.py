@@ -16,6 +16,7 @@ from cohort_dynamics import (
 )
 from character_system import (
     ensure_character,
+    get_settlement_leader,
     role_reference,
     role_label,
     update_character_lifecycle,
@@ -1677,12 +1678,51 @@ class SettlementTick:
         ).digest()
         return int.from_bytes(digest[:8], "big") % size
 
-    @staticmethod
     def _check_leader(
+        self,
         world: WorldState,
         settlement: dict[str, Any],
     ) -> dict[str, Any] | None:
+        if self.rules_mode == "current":
+            if get_settlement_leader(world, settlement) is not None:
+                return None
+            leader_role = role_reference("settlement_leader")
+            previous_leaders = [
+                character
+                for character in world.characters
+                if isinstance(character, dict)
+                and character.get("settlement_id") == settlement.get("id")
+                and character.get("role") == leader_role
+            ]
+            if not previous_leaders:
+                return None
+            previous = max(
+                previous_leaders,
+                key=lambda character: (
+                    character.get("ordinal", 0)
+                    if isinstance(character.get("ordinal"), int)
+                    else 0,
+                    str(character.get("id", "")),
+                ),
+            )
+            replacement = ensure_character(
+                world,
+                settlement,
+                leader_role,
+                day=max(1, world.currentDay),
+            )
+            return {
+                "previous": previous.get("id"),
+                "replacement": replacement.get("id") if replacement else None,
+                "reason": (
+                    "current_leader_unavailable"
+                    if replacement is not None
+                    else "no_named_character_available"
+                ),
+            }
+
         npcs = world.npcs
+        # Deprecated: legacy rules preserve settlement NPC leadership for old saves.
         current_id = settlement.get("leader_npc_id")
         current = npcs.get(str(current_id)) if isinstance(npcs, dict) else None
         if isinstance(current, dict) and current.get("status", "alive") == "alive":
@@ -1694,6 +1734,7 @@ class SettlementTick:
                 (str(npc_id), npc)
                 for npc_id, npc in npcs.items()
                 if isinstance(npc, dict)
+                and isinstance(faction_id, str)
                 and npc.get("faction_id") == faction_id
                 and npc.get("status", "alive") == "alive"
             ),

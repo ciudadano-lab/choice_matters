@@ -67,7 +67,6 @@ def normalize_settlement_record(
         not isinstance(settlement.get("stores"), dict)
         or "location_id" not in settlement
         or "faction_id" not in settlement
-        or "leader_npc_id" not in settlement
     )
 
     location_id = normalized.get("location_id", normalized.get("location"))
@@ -116,8 +115,7 @@ def normalize_settlement_record(
         if isinstance(status, str) and status in allowed_statuses
         else defaults.status
     )
-    normalized.setdefault("faction_id", "faction_survivors")
-    normalized.setdefault("leader_npc_id", None)
+    normalized.setdefault("faction_id", None)
     normalized.setdefault("founderId", normalized.get("founder_id"))
     if legacy_shape:
         if not isinstance(normalized.get("legacy_grace_until_day"), int):
@@ -302,6 +300,8 @@ def _seed_world_entities(
     players: list[dict[str, Any]],
     locations: list[dict[str, Any]],
     content: WorldContent,
+    *,
+    rules: Literal["legacy", "current"],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, dict[str, Any]]]:
     faction_ids = {faction.id for faction in content.factions.factions}
     player_ids = sorted(
@@ -395,7 +395,6 @@ def _seed_world_entities(
                 location.get("coordinates", content.settlements.defaults.coordinates)
             ),
             "faction_id": settlement_seed.faction_id,
-            "leader_npc_id": settlement_seed.leader_npc_id,
             "population": settlement_seed.population,
             "morale": settlement_seed.morale,
             "unrest": settlement_seed.unrest,
@@ -406,6 +405,14 @@ def _seed_world_entities(
             "foundedDay": settlement_seed.founded_day,
             "founderId": None,
         }
+        if rules == "legacy" and settlement_seed.faction_id is not None:
+            # Keep legacy world generation byte-compatible; current rules omit this key.
+            faction_seed = next(
+                faction
+                for faction in content.factions.factions
+                if faction.id == settlement_seed.faction_id
+            )
+            settlement["leader_npc_id"] = faction_seed.leader_npc_id
         settlements.append(normalize_settlement_record(settlement, content))
 
     npcs = {
@@ -1821,6 +1828,7 @@ def generate_initial_world_state(
         players,
         locations,
         content,
+        rules=rules,
     )
     world = WorldState(
         currentTime="06:00",

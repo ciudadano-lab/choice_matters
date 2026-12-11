@@ -3,7 +3,13 @@ import copy
 import pytest
 from pydantic import ValidationError
 
-from world_content import FactionSeed, FactionStanceRules, load_world_content
+from world_content import (
+    FactionSeed,
+    FactionStanceRules,
+    SettlementSeed,
+    WorldContent,
+    load_world_content,
+)
 from world_state import WorldState, generate_initial_world_state, normalize_settlement_record
 
 
@@ -20,6 +26,27 @@ def test_world_content_is_strict_and_references_are_valid():
     assert content.faction_rules.surface_faction_events_to_active_events is True
     assert content.faction_rules.decisions.weighted_draw_k == 2
     assert content.faction_rules.max_factions == 8
+    independent_seed = SettlementSeed.model_validate({
+        "id": "independent",
+        "name": "Independent",
+        "location_type": "school",
+        "population": 4,
+        "morale": 50,
+        "unrest": 0,
+        "defense": 20,
+        "stores": {},
+        "status": "stable",
+        "founded_day": 1,
+    })
+    assert independent_seed.faction_id is None
+
+    content_data = content.model_dump()
+    content_data["settlements"]["settlements"][0]["faction_id"] = None
+    WorldContent.model_validate(content_data)
+    content_data["settlements"]["settlements"][0]["faction_id"] = "faction_missing"
+    with pytest.raises(ValidationError, match="references an unknown faction"):
+        WorldContent.model_validate(content_data)
+
     with pytest.raises(ValidationError):
         FactionSeed.model_validate({
             "id": "faction_extra",
@@ -78,6 +105,15 @@ def test_new_world_seeding_is_deterministic_and_references_are_resolved():
         assert settlement["tier"] == 1
         assert settlement["faction_id"] in faction_ids
         assert settlement["leader_npc_id"] in first["npcs"]
+    current = generate_initial_world_state([], seed=38, rules="current").to_dict()
+    assert all(
+        "leader_npc_id" not in settlement
+        for settlement in current["settlements"]
+    )
+    assert all(
+        isinstance(settlement["faction_id"], str)
+        for settlement in current["settlements"]
+    )
     for faction in first["factions"]:
         assert set(faction["player_dispositions"]) == {
             player["id"] for player in first["players"]
@@ -304,6 +340,8 @@ def test_settlement_normalizer_keeps_legacy_aliases_and_derives_tier():
     assert normalized["tier"] == 2
     assert normalized["founderId"] == "player_1"
     assert normalized["founded_day"] == normalized["foundedDay"] == 3
+    assert normalized["faction_id"] is None
+    assert "leader_npc_id" not in normalized
 
 
 def test_world_normalization_marks_settlements_with_missing_locations():
