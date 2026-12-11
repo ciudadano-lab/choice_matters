@@ -586,12 +586,45 @@ def _cap(value: float, limit: float) -> float:
     return max(-limit, min(limit, value))
 
 
+def _uncapped_modifier_breakdown(
+    modifiers: list[dict[str, Any]],
+    plan_quality: float,
+    option: TacticalOption,
+    global_plan_modifier: dict[str, Any],
+    modifier_cap: float,
+) -> dict[str, Any]:
+    source_deltas: dict[str, float] = defaultdict(float)
+    for modifier in modifiers:
+        source = str(modifier["source"])
+        if source != "encounter_modifier_cap":
+            source_deltas[source] += float(modifier["delta"])
+
+    raw_total = sum(source_deltas.values())
+    raw_plan_delta = plan_quality * float(global_plan_modifier["per_unit"])
+    raw_plan_delta += sum(
+        plan_quality * float(modifier.per_unit)
+        for modifier in option.modifiers
+        if modifier.input == "plan_quality"
+        and modifier.per_unit is not None
+    )
+    without_plan = raw_total - raw_plan_delta
+    return {
+        "raw_total": raw_total,
+        "plan_delta": raw_plan_delta,
+        "non_plan_delta": without_plan,
+        "cap_hit": abs(raw_total) >= modifier_cap - 1e-12,
+        "cap_hit_without_plan": abs(without_plan) >= modifier_cap - 1e-12,
+        "source_deltas": dict(source_deltas),
+    }
+
+
 def _capture_simulation(
     seeds: int,
     days: int,
     players: int,
 ) -> tuple[dict[str, Any], dict[str, Any], float, dict[str, list[float]]]:
     plan_samples: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    uncapped_samples: dict[str, list[dict[str, Any]]] = defaultdict(list)
     availability: dict[str, Counter[str]] = defaultdict(Counter)
     choices: dict[str, Counter[str]] = defaultdict(Counter)
     dominance: dict[str, Counter[str]] = defaultdict(Counter)
@@ -679,15 +712,20 @@ def _capture_simulation(
             )
             if outcome is None or reason is not None:
                 continue
-            uncapped_modifier = sum(
-                float(modifier["delta"])
-                for modifier in outcome.modifiers
-                if modifier["source"] != "encounter_modifier_cap"
+            breakdown = _uncapped_modifier_breakdown(
+                outcome.modifiers,
+                item.plan_quality,
+                option_by_id[selected],
+                global_plan_modifier,
+                modifier_cap,
             )
             cap_counts[bot]["encounters"] += 1
-            cap_counts[bot]["cap_hits"] += int(
-                abs(uncapped_modifier) >= modifier_cap - 1e-12
-            )
+            cap_counts[bot]["cap_hits"] += int(breakdown["cap_hit"])
+            uncapped_samples[bot].append({
+                **breakdown,
+                "ambient": item.is_ambient,
+                "chosen": selected,
+            })
             updated, apply_reason = apply_pending_encounter(
                 simulated_world,
                 item.player_id,
@@ -699,23 +737,10 @@ def _capture_simulation(
             if bot not in PLAN_BOTS:
                 continue
             bounded_quality = max(-1.0, min(1.0, item.plan_quality))
-            raw_plan_delta = bounded_quality * float(
-                global_plan_modifier["per_unit"]
-            )
-            raw_plan_delta += sum(
-                bounded_quality * float(modifier.per_unit)
-                for modifier in option_by_id[selected].modifiers
-                if modifier.input == "plan_quality"
-                and modifier.per_unit is not None
-            )
-            uncapped_total = sum(
-                float(modifier["delta"])
-                for modifier in outcome.modifiers
-                if modifier["source"] != "encounter_modifier_cap"
-            )
-            no_plan_total = uncapped_total - raw_plan_delta
+            raw_plan_delta = breakdown["plan_delta"]
+            no_plan_total = breakdown["non_plan_delta"]
             effective_plan_delta = (
-                _cap(uncapped_total, modifier_cap)
+                _cap(breakdown["raw_total"], modifier_cap)
                 - _cap(no_plan_total, modifier_cap)
             )
             plan_samples[bot].append({
@@ -765,6 +790,7 @@ def _capture_simulation(
     elapsed = time.perf_counter() - started
     return report, {
         "plan_samples": plan_samples,
+        "uncapped_samples": uncapped_samples,
         "availability": availability,
         "choices": choices,
         "dominance": dominance,
@@ -870,6 +896,53 @@ def _print_simulation_report(
             f"{bot}\t{cap_hits}/{encounters}\t"
             f"{100 * cap_hits / encounters if encounters else 0.0:.2f}%"
         )
+    print("\nUncapped modifier attribution by encounter type:")
+    print(
+        "bot\ttype\tn\tcap hits\tplan-needed caps\t"
+        "mean total [min,max]\tmean plan\tmean non-plan"
+    )
+    for bot in AUDIT_BOTS:
+        entries = captured["uncapped_samples"].get(bot, [])
+        for is_ambient, encounter_type in ((False, "primary"), (True, "ambient")):
+            group = [entry for entry in entries if entry["ambient"] is is_ambient]
+            cap_entries = [entry for entry in group if entry["cap_hit"]]
+            totals = [entry["raw_total"] for entry in group]
+            plan_needed = sum(
+                not entry["cap_hit_without_plan"] for entry in cap_entries
+            )
+            print(
+                f"{bot}\t{encounter_type}\t{len(group)}\t"
+                f"{len(cap_entries)} ({100 * len(cap_entries) / len(group) if group else 0.0:.2f}%)\t"
+                f"{plan_needed}\t"
+                f"{statistics.fmean(totals) if totals else 0.0:+.4f} "
+                f"[{min(totals) if totals else 0.0:+.4f},"
+                f"{max(totals) if totals else 0.0:+.4f}]\t"
+                f"{statistics.fmean(entry['plan_delta'] for entry in group) if group else 0.0:+.4f}\t"
+                f"{statistics.fmean(entry['non_plan_delta'] for entry in group) if group else 0.0:+.4f}"
+            )
+    print("\nMean modifier-source contribution within cap-hit encounters:")
+    print("bot\ttype\tcap-hit n\tsource\tmean delta")
+    for bot in AUDIT_BOTS:
+        entries = captured["uncapped_samples"].get(bot, [])
+        for is_ambient, encounter_type in ((False, "primary"), (True, "ambient")):
+            cap_entries = [
+                entry for entry in entries
+                if entry["ambient"] is is_ambient and entry["cap_hit"]
+            ]
+            sources = sorted({
+                source
+                for entry in cap_entries
+                for source in entry["source_deltas"]
+            })
+            for source in sources:
+                mean_delta = statistics.fmean(
+                    entry["source_deltas"].get(source, 0.0)
+                    for entry in cap_entries
+                )
+                print(
+                    f"{bot}\t{encounter_type}\t{len(cap_entries)}\t"
+                    f"{source}\t{mean_delta:+.4f}"
+                )
     harness._print_impact_checks(report)
     harness._print_encounter_outcomes(report)
 

@@ -37,3 +37,5 @@ Thumbs.db
 data/*
 !data/.gitkeep
 /backend/tools/harness_out/
+/backend/out/
+/backend/reports/
