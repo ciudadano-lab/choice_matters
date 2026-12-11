@@ -190,6 +190,7 @@ def _policy_for(
     random_source: random.Random,
     world: dict[str, Any],
     player: dict[str, Any],
+    timing_override: str | None = None,
 ) -> dict[str, Any]:
     if bot == "careful" or bot in PLAN_VARIANT_BOTS or bot == "best_response":
         action_type, focus = _CAREFUL_POLICIES[(day_index // replan) % len(_CAREFUL_POLICIES)]
@@ -220,6 +221,14 @@ def _policy_for(
     }
     if bot in PLAN_VARIANT_BOTS:
         policy["planFeatures"] = _plan_features_for(bot, world, player)
+    if timing_override is not None:
+        plan_features = policy.get("planFeatures")
+        if not isinstance(plan_features, dict):
+            plan_features = {}
+        policy["planFeatures"] = {
+            **plan_features,
+            "timing": timing_override,
+        }
     return policy
 
 
@@ -408,6 +417,7 @@ def _run_game(payload: dict[str, Any]) -> dict[str, Any]:
     replan = int(payload["replan"])
     lite = bool(payload["lite"])
     lockstep = bool(payload.get("lockstep", False))
+    rotate_timing = bool(payload.get("rotate_timing", False))
     if bot not in BOT_NAMES:
         raise ValueError(f"Unknown bot {bot!r}")
     if not 1 <= player_count <= 4:
@@ -471,6 +481,11 @@ def _run_game(payload: dict[str, Any]) -> dict[str, Any]:
             if not _is_alive(player):
                 continue
             if day_index % replan == 0:
+                timing_override = (
+                    TIME_SLOTS[(seed - 1) % len(TIME_SLOTS)][0]
+                    if rotate_timing
+                    else None
+                )
                 player["currentPolicy"] = _policy_for(
                     bot,
                     day_index,
@@ -479,6 +494,7 @@ def _run_game(payload: dict[str, Any]) -> dict[str, Any]:
                     random_source,
                     world,
                     player,
+                    timing_override=timing_override,
                 )
             if not isinstance(player.get("currentPolicy"), dict):
                 raise AssertionError(
@@ -1030,6 +1046,7 @@ def run_play(
     workers: int = 1,
     lite: bool = True,
     lockstep: bool = False,
+    rotate_timing: bool = False,
     out_dir: Path | None = None,
     time_limit_minutes: float | None = None,
     on_game_complete: Callable[[dict[str, Any], float, int, int], None] | None = None,
@@ -1052,10 +1069,11 @@ def run_play(
             "replan": replan,
             "lite": lite,
             "lockstep": lockstep,
+            "rotate_timing": rotate_timing,
         }
+        for seed in range(1, games + 1)
         for bot in bots
         for player_count in players
-        for seed in range(1, games + 1)
     ]
     started_at = time.perf_counter()
     deadline = (
@@ -1154,6 +1172,8 @@ def run_play(
         and len(results) < len(payloads)
         and time.perf_counter() >= deadline
     )
+    if rotate_timing:
+        report["configuration"]["rotate_timing"] = True
     rows = [
         row
         for game in results
@@ -2062,6 +2082,7 @@ def _check_determinism(
     workers: int,
     lite: bool,
     lockstep: bool = False,
+    rotate_timing: bool = False,
 ) -> None:
     payloads = [
         {
@@ -2072,6 +2093,7 @@ def _check_determinism(
             "replan": replan,
             "lite": lite,
             "lockstep": lockstep,
+            "rotate_timing": rotate_timing,
         }
         for bot in bots
         for player_count in players
@@ -2134,10 +2156,21 @@ def _write_completed_game(
     os.replace(temporary, destination)
 
 
+def _has_completed_games(group: dict[str, Any]) -> bool:
+    return group.get("games") != 0
+
+
 def _print_play_report(report: dict[str, Any], elapsed: float, game_count: int) -> None:
-    print("bot        K  window  world_pause  player_interrupt  pause_gap(mean/median/p10/p90)  zero_pause  gate  near_miss  encounters  injuries  deaths  health/stamina/stress/hunger/thirst  food/water")
+    print("bot        K games window  world_pause  player_interrupt  pause_gap(mean/median/p10/p90)  zero_pause  gate  near_miss  encounters  injuries  deaths  health/stamina/stress/hunger/thirst  food/water")
     for group in report["groups"]:
         for window in group["windows"]:
+            games = int(group.get("games", 0))
+            if not _has_completed_games(group):
+                print(
+                    f"{group['bot']:<10} {group['players']} {games:>5} "
+                    f"{window['start_day']:02d}-{window['end_day']:02d}  no data"
+                )
+                continue
             gaps = window["days_between_world_pauses"]
             gap_text = "/".join(
                 "-" if gaps[key] is None else f"{gaps[key]:.1f}"
@@ -2145,7 +2178,7 @@ def _print_play_report(report: dict[str, Any], elapsed: float, game_count: int) 
             )
             stats = window["mean_end_stats"]
             print(
-                f"{group['bot']:<10} {group['players']}  "
+                f"{group['bot']:<10} {group['players']} {games:>5}  "
                 f"{window['start_day']:02d}-{window['end_day']:02d}  "
                 f"{window['world_pause_rate']:.3f}        "
                 f"{window['per_player_interrupt_rate']:.3f}            "
@@ -2164,6 +2197,12 @@ def _print_play_report(report: dict[str, Any], elapsed: float, game_count: int) 
     for group in report["groups"]:
         if group["bot"] not in ORIGINAL_BOT_NAMES:
             continue
+        if not _has_completed_games(group):
+            print(
+                f"no data {group['bot']} K={group['players']}: "
+                "no completed games"
+            )
+            continue
         target = group["target_days_1_20"]
         mean_gap = target["mean_days_between_world_pauses"]
         if mean_gap is None:
@@ -2181,11 +2220,18 @@ def _print_play_report(report: dict[str, Any], elapsed: float, game_count: int) 
     _print_impact_checks(report)
     _print_stage_d2_metrics(report)
     print("\nWorld pause rate by slot:")
-    print("bot              K dawn    day   dusk  night")
+    print("bot              K games dawn    day   dusk  night")
     for group in report["groups"]:
+        games = int(group.get("games", 0))
+        if not _has_completed_games(group):
+            print(
+                f"{group['bot']:<16} {group['players']} {games:>5} "
+                "no data"
+            )
+            continue
         rates = group.get("pause_rate_by_slot", {})
         print(
-            f"{group['bot']:<16} {group['players']} "
+            f"{group['bot']:<16} {group['players']} {games:>5} "
             f"{rates.get('dawn', 0.0):5.3f} "
             f"{rates.get('day', 0.0):5.3f} "
             f"{rates.get('dusk', 0.0):5.3f} "
@@ -2194,7 +2240,14 @@ def _print_play_report(report: dict[str, Any], elapsed: float, game_count: int) 
     _print_encounter_outcomes(report)
     _print_economy_health(report)
     _print_tactical_option_usage(report)
-    print(f"\n{game_count} games in {elapsed:.3f}s: {game_count / elapsed if elapsed else 0.0:.2f} games/second")
+    completed_games = report.get("configuration", {}).get(
+        "completed_games",
+        game_count,
+    )
+    print(
+        f"\n{completed_games} completed games in {elapsed:.3f}s: "
+        f"{completed_games / elapsed if elapsed else 0.0:.2f} games/second"
+    )
 
 
 def _print_stage_d2_metrics(report: dict[str, Any]) -> None:
@@ -2216,6 +2269,9 @@ def _print_stage_d2_metrics(report: dict[str, Any]) -> None:
     for group in relevant:
         bot = group["bot"]
         player_count = group["players"]
+        if not _has_completed_games(group):
+            print(f"{bot:<16} {player_count}  no data")
+            continue
         floor_counts = group.get("encounter_chance_floor_counts", {})
         evaluations = floor_counts.get("evaluations", 0)
         at_minimum = floor_counts.get("at_minimum", 0)
@@ -2238,15 +2294,23 @@ def _print_stage_d2_metrics(report: dict[str, Any]) -> None:
     print("K  planned/careful  sloppy/careful")
     for player_count in sorted({group["players"] for group in relevant}):
         baseline = groups.get(("careful", player_count), {})
-        baseline_rate = baseline.get("target_days_1_20", {}).get("world_pause_rate")
-        planned_rate = groups.get(
-            ("careful_planned", player_count),
-            {},
-        ).get("target_days_1_20", {}).get("world_pause_rate")
-        sloppy_rate = groups.get(
-            ("careful_sloppy", player_count),
-            {},
-        ).get("target_days_1_20", {}).get("world_pause_rate")
+        baseline_rate = (
+            baseline.get("target_days_1_20", {}).get("world_pause_rate")
+            if _has_completed_games(baseline)
+            else None
+        )
+        planned = groups.get(("careful_planned", player_count), {})
+        planned_rate = (
+            planned.get("target_days_1_20", {}).get("world_pause_rate")
+            if _has_completed_games(planned)
+            else None
+        )
+        sloppy = groups.get(("careful_sloppy", player_count), {})
+        sloppy_rate = (
+            sloppy.get("target_days_1_20", {}).get("world_pause_rate")
+            if _has_completed_games(sloppy)
+            else None
+        )
         planned_ratio = (
             planned_rate / baseline_rate
             if isinstance(planned_rate, (int, float))
@@ -2277,6 +2341,9 @@ def _print_tactical_option_usage(report: dict[str, Any]) -> None:
         if option.status == "live"
     ]
     for group in report["groups"]:
+        if not _has_completed_games(group):
+            print(f"{group['bot']} K={group['players']}: no data")
+            continue
         counts = group.get("option_usage_counts", {})
         values = " ".join(
             f"{option_id}={counts.get(option_id, 0)}"
@@ -2290,6 +2357,9 @@ def _print_tactical_option_usage(report: dict[str, Any]) -> None:
     if best_response_groups:
         print("\nBest-response option-choice shares (WARN above 60%):")
         for group in best_response_groups:
+            if not _has_completed_games(group):
+                print(f"no data K={group['players']}: no completed games")
+                continue
             shares = group.get("option_usage_shares", {})
             dominant = group.get("options_over_60_percent", [])
             infrequent = group.get("options_under_3_percent", [])
@@ -2310,6 +2380,9 @@ def _print_tactical_option_usage(report: dict[str, Any]) -> None:
     if planned_groups:
         print("\nCareful-planned shared 0.12 modifier-cap impact:")
         for group in planned_groups:
+            if not _has_completed_games(group):
+                print(f"K={group['players']}: no data")
+                continue
             metrics = group.get("cap_impact_counts", {})
             encounters = metrics.get("encounters", 0)
             cap_hits = metrics.get("cap_hits", 0)
@@ -2323,6 +2396,9 @@ def _print_tactical_option_usage(report: dict[str, Any]) -> None:
             )
     print("\nEncounter injuries and combat deaths by chosen option:")
     for group in report["groups"]:
+        if not _has_completed_games(group):
+            print(f"{group['bot']} K={group['players']}: no data")
+            continue
         outcomes = group.get("option_outcome_counts", {})
         measured = [
             f"{option_id}: {values.get('injuries', 0)}/"
@@ -2343,6 +2419,12 @@ def _print_economy_health(report: dict[str, Any]) -> None:
         "food==0% water==0% either==0%"
     )
     for group in report["groups"]:
+        if not _has_completed_games(group):
+            print(
+                f"{group['bot']:<16} {group['players']} "
+                f"{group.get('games', 0):>5} no data"
+            )
+            continue
         player_days = int(group.get("player_days", 0))
         zero_percent = {
             name: (
@@ -2358,6 +2440,7 @@ def _print_economy_health(report: dict[str, Any]) -> None:
         causes = group.get("death_causes", {})
         print(
             f"{group['bot']:<16} {group['players']} "
+            f"{group.get('games', 0):>5} "
             f"{group.get('deaths', 0):>6} "
             f"{causes.get('starvation', 0):>10} "
             f"{causes.get('dehydration', 0):>11} "
@@ -2376,6 +2459,9 @@ def _print_encounter_outcomes(report: dict[str, Any]) -> None:
         "hurt+serious% injuries/encounter deaths deaths<15"
     )
     for group in report["groups"]:
+        if not _has_completed_games(group):
+            print(f"{group['bot']:<16} {group['players']} no data")
+            continue
         counts = group.get("encounter_outcome_counts", {})
         encounters = int(group.get("encounters", 0))
         percentages = {
@@ -2403,6 +2489,9 @@ def _print_encounter_outcomes(report: dict[str, Any]) -> None:
     for group in report["groups"]:
         bot = group["bot"]
         players = group["players"]
+        if not _has_completed_games(group):
+            print(f"no data {bot} K={players}: no completed games")
+            continue
         encounters = int(group.get("encounters", 0))
         counts = group.get("encounter_outcome_counts", {})
         injury_rate = (
@@ -2490,21 +2579,29 @@ def _print_impact_checks(report: dict[str, Any]) -> None:
     })
     for player_count in player_counts:
         baseline = groups.get(("careful", player_count))
-        baseline_target = baseline.get("target_days_1_20", {}) if baseline else {}
+        baseline_target = (
+            baseline.get("target_days_1_20", {})
+            if baseline and _has_completed_games(baseline)
+            else {}
+        )
         baseline_rate = baseline_target.get("world_pause_rate")
         rates = []
         for bot in ("careful", *PLAN_VARIANT_BOTS):
             group = groups.get((bot, player_count))
-            rate = (
-                group.get("target_days_1_20", {}).get("world_pause_rate")
-                if group is not None
-                else None
-            )
-            rates.append(f"{bot}={rate:.3f}" if rate is not None else f"{bot}=n/a")
+            rate = None
+            if group is not None and _has_completed_games(group):
+                rate = group.get("target_days_1_20", {}).get("world_pause_rate")
+            rate_text = f"{rate:.3f}" if rate is not None else "no data"
+            rates.append(f"{bot}={rate_text}")
         print(f"K={player_count} world_pause_rate: " + "  ".join(rates))
         for bot in variants:
             variant = groups.get((bot, player_count))
             if variant is None:
+                continue
+            if not _has_completed_games(variant):
+                print(
+                    f"no data {bot} K={player_count}: no completed games"
+                )
                 continue
             target = variant.get("target_days_1_20", {})
             variant_rate = target.get("world_pause_rate")
@@ -2866,6 +2963,11 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Drive the real pausable period API with deterministic bot choices.",
     )
+    play.add_argument(
+        "--rotate-timing",
+        action="store_true",
+        help="Rotate each seed's policy timing through dawn, day, dusk, and night.",
+    )
 
     sweep = commands.add_parser("sweep", help="Run the analytic probability-factor sweep.")
     sweep.add_argument("--out", type=Path, default=_default_out())
@@ -3008,6 +3110,7 @@ def main(argv: list[str] | None = None) -> int:
             workers=args.workers,
             lite=args.lite,
             lockstep=args.lockstep,
+            rotate_timing=args.rotate_timing,
         )
         print(f"PASS --check-determinism ({min(args.games, 3)} seeded games per group)")
 
@@ -3035,6 +3138,7 @@ def main(argv: list[str] | None = None) -> int:
         workers=args.workers,
         lite=args.lite,
         lockstep=args.lockstep,
+        rotate_timing=args.rotate_timing,
         out_dir=args.out,
         time_limit_minutes=args.time_limit_minutes,
         on_game_complete=report_game_progress,

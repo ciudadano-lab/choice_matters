@@ -1,0 +1,3843 @@
+{
+  "configuration": {
+    "bots": [
+      "careful",
+      "forager",
+      "builder",
+      "diplomat",
+      "aggressive",
+      "random",
+      "careful_planned",
+      "careful_sloppy",
+      "idle",
+      "best_response"
+    ],
+    "completed_games": 200,
+    "days": 60,
+    "games": 20,
+    "lite": true,
+    "lockstep": true,
+    "players": [
+      3
+    ],
+    "replan": 7,
+    "requested_games": 200,
+    "time_limit_minutes": 25.0,
+    "time_limit_reached": false,
+    "window_days": 10
+  },
+  "groups": [
+    {
+      "bot": "careful",
+      "cap_impact_counts": {
+        "cap_hits": 0,
+        "encounters": 0,
+        "tactics_effective": 0
+      },
+      "death_causes": {
+        "combat/injury": 3,
+        "dehydration": 0,
+        "other": 0,
+        "starvation": 0
+      },
+      "deaths": 3,
+      "deaths_before_day_15": 0,
+      "encounter_chance_floor_counts": {
+        "at_minimum": 5,
+        "evaluations": 2633
+      },
+      "encounter_injuries": 85,
+      "encounter_outcome_counts": {
+        "close_call": 86,
+        "evaded": 79,
+        "hurt": 73,
+        "serious": 12
+      },
+      "encounters": 250,
+      "food_zero_player_days": 0,
+      "games": 20,
+      "injuries_per_encounter": 0.34,
+      "option_outcome_counts": {
+        "ambush": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "barricade": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "eat": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "fight": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "flee": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "hide": {
+          "deaths": 0,
+          "encounters": 230,
+          "injuries": 79
+        },
+        "hold": {
+          "deaths": 0,
+          "encounters": 20,
+          "injuries": 6
+        },
+        "investigate": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        }
+      },
+      "option_usage_counts": {
+        "ambush": 0,
+        "barricade": 0,
+        "eat": 0,
+        "fight": 0,
+        "flee": 0,
+        "hide": 230,
+        "hold": 20,
+        "investigate": 0
+      },
+      "option_usage_shares": {
+        "ambush": 0.0,
+        "barricade": 0.0,
+        "eat": 0.0,
+        "fight": 0.0,
+        "flee": 0.0,
+        "hide": 0.92,
+        "hold": 0.08,
+        "investigate": 0.0
+      },
+      "options_over_60_percent": [
+        "hide"
+      ],
+      "options_under_3_percent": [
+        "investigate",
+        "ambush",
+        "barricade",
+        "flee",
+        "fight",
+        "eat"
+      ],
+      "pause_rate_by_slot": {
+        "dawn": 0.0,
+        "day": 0.09333333333333334,
+        "dusk": 0.0,
+        "night": 0.10166666666666667
+      },
+      "player_days": 3600,
+      "players": 3,
+      "resource_zero_player_days": 0,
+      "target_days_1_20": {
+        "mean_days_between_world_pauses": 6.0,
+        "measured_days": 20,
+        "pause_days": 53,
+        "per_player_interrupt_rate": 0.049166666666666664,
+        "world_pause_rate": 0.1325,
+        "zero_pause_games_percent": 10.0
+      },
+      "water_zero_player_days": 0,
+      "windows": [
+        {
+          "days_between_world_pauses": {
+            "mean": 4.705882352941177,
+            "median": 5,
+            "p10": 1.6,
+            "p90": 9.0
+          },
+          "deaths": 0,
+          "encounter_injuries": 5,
+          "encounter_outcome_counts": {
+            "close_call": 7,
+            "evaded": 5,
+            "hurt": 5,
+            "serious": 0
+          },
+          "encounters": 17,
+          "end_day": 10,
+          "games": 20,
+          "gate_trigger_rate": 0.25833333333333336,
+          "injuries": 15,
+          "injuries_per_encounter": 0.29411764705882354,
+          "mean_end_stats": {
+            "food": 33.0,
+            "health": 98.5,
+            "hunger": 50.0,
+            "stamina": 94.45,
+            "stress": 21.166666666666664,
+            "thirst": 50.0,
+            "water": 33.0
+          },
+          "near_miss_rate": 0.9451612903225807,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.045,
+            "dusk": 0.0,
+            "night": 0.04
+          },
+          "per_player_interrupt_rate": 0.028333333333333332,
+          "start_day": 1,
+          "window": 1,
+          "world_pause_rate": 0.085,
+          "zero_pause_games_percent": 50.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 3.8333333333333335,
+            "median": 3.5,
+            "p10": 1.0,
+            "p90": 7.5
+          },
+          "deaths": 0,
+          "encounter_injuries": 10,
+          "encounter_outcome_counts": {
+            "close_call": 17,
+            "evaded": 15,
+            "hurt": 8,
+            "serious": 2
+          },
+          "encounters": 42,
+          "end_day": 20,
+          "games": 20,
+          "gate_trigger_rate": 0.36666666666666664,
+          "injuries": 49,
+          "injuries_per_encounter": 0.23809523809523808,
+          "mean_end_stats": {
+            "food": 26.9,
+            "health": 98.98333333333333,
+            "hunger": 50.0,
+            "stamina": 94.78333333333333,
+            "stress": 26.666666666666668,
+            "thirst": 50.0,
+            "water": 27.0
+          },
+          "near_miss_rate": 0.9045454545454545,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.12,
+            "dusk": 0.0,
+            "night": 0.065
+          },
+          "per_player_interrupt_rate": 0.07,
+          "start_day": 11,
+          "window": 2,
+          "world_pause_rate": 0.18,
+          "zero_pause_games_percent": 10.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 3.341463414634146,
+            "median": 2,
+            "p10": 1,
+            "p90": 8
+          },
+          "deaths": 0,
+          "encounter_injuries": 14,
+          "encounter_outcome_counts": {
+            "close_call": 18,
+            "evaded": 12,
+            "hurt": 11,
+            "serious": 3
+          },
+          "encounters": 44,
+          "end_day": 30,
+          "games": 20,
+          "gate_trigger_rate": 0.4008333333333333,
+          "injuries": 103,
+          "injuries_per_encounter": 0.3181818181818182,
+          "mean_end_stats": {
+            "food": 38.75,
+            "health": 90.13333333333334,
+            "hunger": 50.0,
+            "stamina": 74.33333333333334,
+            "stress": 51.65,
+            "thirst": 50.0,
+            "water": 39.0
+          },
+          "near_miss_rate": 0.9085239085239085,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.105,
+            "dusk": 0.0,
+            "night": 0.115
+          },
+          "per_player_interrupt_rate": 0.07333333333333333,
+          "start_day": 21,
+          "window": 3,
+          "world_pause_rate": 0.205,
+          "zero_pause_games_percent": 10.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 3.5,
+            "median": 3.0,
+            "p10": 1.0,
+            "p90": 7.300000000000004
+          },
+          "deaths": 0,
+          "encounter_injuries": 16,
+          "encounter_outcome_counts": {
+            "close_call": 16,
+            "evaded": 9,
+            "hurt": 15,
+            "serious": 1
+          },
+          "encounters": 41,
+          "end_day": 40,
+          "games": 20,
+          "gate_trigger_rate": 0.38916666666666666,
+          "injuries": 97,
+          "injuries_per_encounter": 0.3902439024390244,
+          "mean_end_stats": {
+            "food": 38.7,
+            "health": 87.46666666666667,
+            "hunger": 50.0,
+            "stamina": 63.45,
+            "stress": 64.33333333333334,
+            "thirst": 50.0,
+            "water": 39.0
+          },
+          "near_miss_rate": 0.9122055674518201,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.07,
+            "dusk": 0.0,
+            "night": 0.13
+          },
+          "per_player_interrupt_rate": 0.06833333333333333,
+          "start_day": 31,
+          "window": 4,
+          "world_pause_rate": 0.19,
+          "zero_pause_games_percent": 20.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 2.4871794871794872,
+            "median": 2,
+            "p10": 1.0,
+            "p90": 5.0
+          },
+          "deaths": 0,
+          "encounter_injuries": 15,
+          "encounter_outcome_counts": {
+            "close_call": 10,
+            "evaded": 19,
+            "hurt": 12,
+            "serious": 3
+          },
+          "encounters": 44,
+          "end_day": 50,
+          "games": 20,
+          "gate_trigger_rate": 0.38666666666666666,
+          "injuries": 82,
+          "injuries_per_encounter": 0.3409090909090909,
+          "mean_end_stats": {
+            "food": 26.55,
+            "health": 97.55,
+            "hunger": 50.0,
+            "stamina": 81.66666666666666,
+            "stress": 63.56666666666666,
+            "thirst": 50.0,
+            "water": 27.0
+          },
+          "near_miss_rate": 0.9051724137931034,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.095,
+            "dusk": 0.0,
+            "night": 0.11
+          },
+          "per_player_interrupt_rate": 0.07333333333333333,
+          "start_day": 41,
+          "window": 5,
+          "world_pause_rate": 0.195,
+          "zero_pause_games_percent": 20.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 2.7142857142857144,
+            "median": 2,
+            "p10": 1.0,
+            "p90": 5.0
+          },
+          "deaths": 3,
+          "encounter_injuries": 25,
+          "encounter_outcome_counts": {
+            "close_call": 18,
+            "evaded": 19,
+            "hurt": 22,
+            "serious": 3
+          },
+          "encounters": 62,
+          "end_day": 60,
+          "games": 20,
+          "gate_trigger_rate": 0.40187713310580203,
+          "injuries": 168,
+          "injuries_per_encounter": 0.4032258064516129,
+          "mean_end_stats": {
+            "food": 32.9,
+            "health": 84.86666666666666,
+            "hunger": 50.0,
+            "stamina": 65.48333333333333,
+            "stress": 76.71666666666667,
+            "thirst": 50.0,
+            "water": 33.5
+          },
+          "near_miss_rate": 0.8683651804670913,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.125,
+            "dusk": 0.0,
+            "night": 0.15
+          },
+          "per_player_interrupt_rate": 0.10333333333333333,
+          "start_day": 51,
+          "window": 6,
+          "world_pause_rate": 0.245,
+          "zero_pause_games_percent": 5.0
+        }
+      ]
+    },
+    {
+      "bot": "forager",
+      "cap_impact_counts": {
+        "cap_hits": 0,
+        "encounters": 0,
+        "tactics_effective": 0
+      },
+      "death_causes": {
+        "combat/injury": 0,
+        "dehydration": 0,
+        "other": 0,
+        "starvation": 0
+      },
+      "deaths": 0,
+      "deaths_before_day_15": 0,
+      "encounter_chance_floor_counts": {
+        "at_minimum": 5,
+        "evaluations": 2976
+      },
+      "encounter_injuries": 140,
+      "encounter_outcome_counts": {
+        "close_call": 76,
+        "evaded": 118,
+        "hurt": 128,
+        "serious": 12
+      },
+      "encounters": 334,
+      "food_zero_player_days": 0,
+      "games": 20,
+      "injuries_per_encounter": 0.41916167664670656,
+      "option_outcome_counts": {
+        "ambush": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "barricade": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "eat": {
+          "deaths": 0,
+          "encounters": 334,
+          "injuries": 140
+        },
+        "fight": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "flee": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "hide": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "hold": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "investigate": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        }
+      },
+      "option_usage_counts": {
+        "ambush": 0,
+        "barricade": 0,
+        "eat": 334,
+        "fight": 0,
+        "flee": 0,
+        "hide": 0,
+        "hold": 0,
+        "investigate": 0
+      },
+      "option_usage_shares": {
+        "ambush": 0.0,
+        "barricade": 0.0,
+        "eat": 1.0,
+        "fight": 0.0,
+        "flee": 0.0,
+        "hide": 0.0,
+        "hold": 0.0,
+        "investigate": 0.0
+      },
+      "options_over_60_percent": [
+        "eat"
+      ],
+      "options_under_3_percent": [
+        "investigate",
+        "hide",
+        "ambush",
+        "barricade",
+        "flee",
+        "fight",
+        "hold"
+      ],
+      "pause_rate_by_slot": {
+        "dawn": 0.0,
+        "day": 0.14166666666666666,
+        "dusk": 0.0,
+        "night": 0.1225
+      },
+      "player_days": 3600,
+      "players": 3,
+      "resource_zero_player_days": 0,
+      "target_days_1_20": {
+        "mean_days_between_world_pauses": 5.193548387096774,
+        "measured_days": 20,
+        "pause_days": 62,
+        "per_player_interrupt_rate": 0.05583333333333333,
+        "world_pause_rate": 0.155,
+        "zero_pause_games_percent": 0.0
+      },
+      "water_zero_player_days": 0,
+      "windows": [
+        {
+          "days_between_world_pauses": {
+            "mean": 4.115384615384615,
+            "median": 4.0,
+            "p10": 1.0,
+            "p90": 8.5
+          },
+          "deaths": 0,
+          "encounter_injuries": 9,
+          "encounter_outcome_counts": {
+            "close_call": 8,
+            "evaded": 11,
+            "hurt": 8,
+            "serious": 1
+          },
+          "encounters": 28,
+          "end_day": 10,
+          "games": 20,
+          "gate_trigger_rate": 0.305,
+          "injuries": 9,
+          "injuries_per_encounter": 0.32142857142857145,
+          "mean_end_stats": {
+            "food": 43.55,
+            "health": 98.73333333333333,
+            "hunger": 47.43333333333333,
+            "stamina": 86.75,
+            "stress": 45.36666666666667,
+            "thirst": 50.0,
+            "water": 45.0
+          },
+          "near_miss_rate": 0.9234972677595629,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.09,
+            "dusk": 0.0,
+            "night": 0.05
+          },
+          "per_player_interrupt_rate": 0.04666666666666667,
+          "start_day": 1,
+          "window": 1,
+          "world_pause_rate": 0.13,
+          "zero_pause_games_percent": 25.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 3.75,
+            "median": 3.0,
+            "p10": 1.0,
+            "p90": 8.0
+          },
+          "deaths": 0,
+          "encounter_injuries": 20,
+          "encounter_outcome_counts": {
+            "close_call": 8,
+            "evaded": 11,
+            "hurt": 18,
+            "serious": 2
+          },
+          "encounters": 39,
+          "end_day": 20,
+          "games": 20,
+          "gate_trigger_rate": 0.39,
+          "injuries": 20,
+          "injuries_per_encounter": 0.5128205128205128,
+          "mean_end_stats": {
+            "food": 41.5,
+            "health": 96.51666666666667,
+            "hunger": 44.96666666666667,
+            "stamina": 70.66666666666666,
+            "stress": 65.73333333333333,
+            "thirst": 50.0,
+            "water": 45.0
+          },
+          "near_miss_rate": 0.9166666666666666,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.1,
+            "dusk": 0.0,
+            "night": 0.08
+          },
+          "per_player_interrupt_rate": 0.065,
+          "start_day": 11,
+          "window": 2,
+          "world_pause_rate": 0.18,
+          "zero_pause_games_percent": 10.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 2.607142857142857,
+            "median": 2.0,
+            "p10": 1.0,
+            "p90": 6.0
+          },
+          "deaths": 0,
+          "encounter_injuries": 24,
+          "encounter_outcome_counts": {
+            "close_call": 17,
+            "evaded": 21,
+            "hurt": 23,
+            "serious": 1
+          },
+          "encounters": 62,
+          "end_day": 30,
+          "games": 20,
+          "gate_trigger_rate": 0.4533333333333333,
+          "injuries": 24,
+          "injuries_per_encounter": 0.3870967741935484,
+          "mean_end_stats": {
+            "food": 38.35,
+            "health": 95.26666666666667,
+            "hunger": 41.0,
+            "stamina": 52.583333333333336,
+            "stress": 86.43333333333334,
+            "thirst": 50.0,
+            "water": 45.0
+          },
+          "near_miss_rate": 0.8860294117647058,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.17,
+            "dusk": 0.0,
+            "night": 0.135
+          },
+          "per_player_interrupt_rate": 0.10333333333333333,
+          "start_day": 21,
+          "window": 3,
+          "world_pause_rate": 0.28,
+          "zero_pause_games_percent": 5.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 2.4925373134328357,
+            "median": 2,
+            "p10": 1.0,
+            "p90": 6.0
+          },
+          "deaths": 0,
+          "encounter_injuries": 33,
+          "encounter_outcome_counts": {
+            "close_call": 15,
+            "evaded": 30,
+            "hurt": 29,
+            "serious": 4
+          },
+          "encounters": 78,
+          "end_day": 40,
+          "games": 20,
+          "gate_trigger_rate": 0.445,
+          "injuries": 33,
+          "injuries_per_encounter": 0.4230769230769231,
+          "mean_end_stats": {
+            "food": 34.25,
+            "health": 92.76666666666667,
+            "hunger": 36.55,
+            "stamina": 33.58333333333333,
+            "stress": 100.0,
+            "thirst": 50.0,
+            "water": 45.0
+          },
+          "near_miss_rate": 0.8539325842696629,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.18,
+            "dusk": 0.0,
+            "night": 0.185
+          },
+          "per_player_interrupt_rate": 0.13,
+          "start_day": 31,
+          "window": 4,
+          "world_pause_rate": 0.335,
+          "zero_pause_games_percent": 5.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 2.8627450980392157,
+            "median": 2,
+            "p10": 1,
+            "p90": 6
+          },
+          "deaths": 0,
+          "encounter_injuries": 23,
+          "encounter_outcome_counts": {
+            "close_call": 15,
+            "evaded": 19,
+            "hurt": 21,
+            "serious": 2
+          },
+          "encounters": 57,
+          "end_day": 50,
+          "games": 20,
+          "gate_trigger_rate": 0.42916666666666664,
+          "injuries": 23,
+          "injuries_per_encounter": 0.40350877192982454,
+          "mean_end_stats": {
+            "food": 31.3,
+            "health": 92.55,
+            "hunger": 36.016666666666666,
+            "stamina": 18.916666666666664,
+            "stress": 100.0,
+            "thirst": 50.0,
+            "water": 45.0
+          },
+          "near_miss_rate": 0.8893203883495145,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.135,
+            "dusk": 0.0,
+            "night": 0.14
+          },
+          "per_player_interrupt_rate": 0.095,
+          "start_day": 41,
+          "window": 5,
+          "world_pause_rate": 0.255,
+          "zero_pause_games_percent": 0.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 2.5161290322580645,
+            "median": 2.0,
+            "p10": 1.0,
+            "p90": 5.0
+          },
+          "deaths": 0,
+          "encounter_injuries": 31,
+          "encounter_outcome_counts": {
+            "close_call": 13,
+            "evaded": 26,
+            "hurt": 29,
+            "serious": 2
+          },
+          "encounters": 70,
+          "end_day": 60,
+          "games": 20,
+          "gate_trigger_rate": 0.4575,
+          "injuries": 31,
+          "injuries_per_encounter": 0.44285714285714284,
+          "mean_end_stats": {
+            "food": 27.7,
+            "health": 91.36666666666666,
+            "hunger": 32.8,
+            "stamina": 7.75,
+            "stress": 100.0,
+            "thirst": 50.0,
+            "water": 45.0
+          },
+          "near_miss_rate": 0.8724954462659381,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.175,
+            "dusk": 0.0,
+            "night": 0.145
+          },
+          "per_player_interrupt_rate": 0.11666666666666667,
+          "start_day": 51,
+          "window": 6,
+          "world_pause_rate": 0.31,
+          "zero_pause_games_percent": 0.0
+        }
+      ]
+    },
+    {
+      "bot": "builder",
+      "cap_impact_counts": {
+        "cap_hits": 0,
+        "encounters": 0,
+        "tactics_effective": 0
+      },
+      "death_causes": {
+        "combat/injury": 25,
+        "dehydration": 0,
+        "other": 15,
+        "starvation": 0
+      },
+      "deaths": 40,
+      "deaths_before_day_15": 0,
+      "encounter_chance_floor_counts": {
+        "at_minimum": 7,
+        "evaluations": 1232
+      },
+      "encounter_injuries": 49,
+      "encounter_outcome_counts": {
+        "close_call": 48,
+        "evaded": 51,
+        "hurt": 41,
+        "serious": 8
+      },
+      "encounters": 149,
+      "food_zero_player_days": 0,
+      "games": 20,
+      "injuries_per_encounter": 0.3288590604026846,
+      "option_outcome_counts": {
+        "ambush": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "barricade": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "eat": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "fight": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "flee": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "hide": {
+          "deaths": 0,
+          "encounters": 85,
+          "injuries": 25
+        },
+        "hold": {
+          "deaths": 5,
+          "encounters": 63,
+          "injuries": 24
+        },
+        "investigate": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        }
+      },
+      "option_usage_counts": {
+        "ambush": 0,
+        "barricade": 0,
+        "eat": 0,
+        "fight": 0,
+        "flee": 0,
+        "hide": 85,
+        "hold": 63,
+        "investigate": 0
+      },
+      "option_usage_shares": {
+        "ambush": 0.0,
+        "barricade": 0.0,
+        "eat": 0.0,
+        "fight": 0.0,
+        "flee": 0.0,
+        "hide": 0.5743243243243243,
+        "hold": 0.42567567567567566,
+        "investigate": 0.0
+      },
+      "options_over_60_percent": [],
+      "options_under_3_percent": [
+        "investigate",
+        "ambush",
+        "barricade",
+        "flee",
+        "fight",
+        "eat"
+      ],
+      "pause_rate_by_slot": {
+        "dawn": 0.0,
+        "day": 0.09833333333333333,
+        "dusk": 0.0,
+        "night": 0.0225
+      },
+      "player_days": 3600,
+      "players": 3,
+      "resource_zero_player_days": 0,
+      "target_days_1_20": {
+        "mean_days_between_world_pauses": 8.10344827586207,
+        "measured_days": 20,
+        "pause_days": 29,
+        "per_player_interrupt_rate": 0.024166666666666666,
+        "world_pause_rate": 0.0725,
+        "zero_pause_games_percent": 25.0
+      },
+      "water_zero_player_days": 0,
+      "windows": [
+        {
+          "days_between_world_pauses": {
+            "mean": 6.333333333333333,
+            "median": 7.0,
+            "p10": 3.0,
+            "p90": 9.0
+          },
+          "deaths": 0,
+          "encounter_injuries": 4,
+          "encounter_outcome_counts": {
+            "close_call": 2,
+            "evaded": 0,
+            "hurt": 4,
+            "serious": 0
+          },
+          "encounters": 6,
+          "end_day": 10,
+          "games": 20,
+          "gate_trigger_rate": 0.21333333333333335,
+          "injuries": 18,
+          "injuries_per_encounter": 0.6666666666666666,
+          "mean_end_stats": {
+            "food": 33.0,
+            "health": 98.05,
+            "hunger": 50.0,
+            "stamina": 92.66666666666666,
+            "stress": 42.66666666666667,
+            "thirst": 50.0,
+            "water": 33.0
+          },
+          "near_miss_rate": 0.953125,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.03,
+            "dusk": 0.0,
+            "night": 0.0
+          },
+          "per_player_interrupt_rate": 0.01,
+          "start_day": 1,
+          "window": 1,
+          "world_pause_rate": 0.03,
+          "zero_pause_games_percent": 75.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 3.6956521739130435,
+            "median": 3,
+            "p10": 1.0,
+            "p90": 7.0
+          },
+          "deaths": 0,
+          "encounter_injuries": 6,
+          "encounter_outcome_counts": {
+            "close_call": 7,
+            "evaded": 10,
+            "hurt": 4,
+            "serious": 2
+          },
+          "encounters": 23,
+          "end_day": 20,
+          "games": 20,
+          "gate_trigger_rate": 0.3435897435897436,
+          "injuries": 52,
+          "injuries_per_encounter": 0.2608695652173913,
+          "mean_end_stats": {
+            "food": 26.9,
+            "health": 91.45,
+            "hunger": 50.0,
+            "stamina": 77.01666666666667,
+            "stress": 66.61666666666666,
+            "thirst": 50.0,
+            "water": 27.0
+          },
+          "near_miss_rate": 0.914179104477612,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.105,
+            "dusk": 0.0,
+            "night": 0.01
+          },
+          "per_player_interrupt_rate": 0.03833333333333333,
+          "start_day": 11,
+          "window": 2,
+          "world_pause_rate": 0.115,
+          "zero_pause_games_percent": 25.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 4.620689655172414,
+            "median": 5,
+            "p10": 1.0,
+            "p90": 9.0
+          },
+          "deaths": 8,
+          "encounter_injuries": 11,
+          "encounter_outcome_counts": {
+            "close_call": 9,
+            "evaded": 10,
+            "hurt": 7,
+            "serious": 4
+          },
+          "encounters": 30,
+          "end_day": 30,
+          "games": 20,
+          "gate_trigger_rate": 0.4087193460490463,
+          "injuries": 159,
+          "injuries_per_encounter": 0.36666666666666664,
+          "mean_end_stats": {
+            "food": 38.7,
+            "health": 68.58333333333334,
+            "hunger": 50.0,
+            "stamina": 46.21666666666667,
+            "stress": 92.36666666666666,
+            "thirst": 50.0,
+            "water": 39.0
+          },
+          "near_miss_rate": 0.9,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.115,
+            "dusk": 0.0,
+            "night": 0.035
+          },
+          "per_player_interrupt_rate": 0.05,
+          "start_day": 21,
+          "window": 3,
+          "world_pause_rate": 0.145,
+          "zero_pause_games_percent": 15.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 5.136363636363637,
+            "median": 4.0,
+            "p10": 1.0,
+            "p90": 10.0
+          },
+          "deaths": 9,
+          "encounter_injuries": 5,
+          "encounter_outcome_counts": {
+            "close_call": 10,
+            "evaded": 8,
+            "hurt": 4,
+            "serious": 1
+          },
+          "encounters": 24,
+          "end_day": 40,
+          "games": 20,
+          "gate_trigger_rate": 0.3669064748201439,
+          "injuries": 154,
+          "injuries_per_encounter": 0.20833333333333334,
+          "mean_end_stats": {
+            "food": 38.45,
+            "health": 48.2,
+            "hunger": 50.0,
+            "stamina": 27.48333333333333,
+            "stress": 99.91666666666666,
+            "thirst": 50.0,
+            "water": 38.8
+          },
+          "near_miss_rate": 0.8823529411764706,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.095,
+            "dusk": 0.0,
+            "night": 0.02
+          },
+          "per_player_interrupt_rate": 0.04,
+          "start_day": 31,
+          "window": 4,
+          "world_pause_rate": 0.11,
+          "zero_pause_games_percent": 30.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 2.9444444444444446,
+            "median": 2.0,
+            "p10": 1.0,
+            "p90": 6.0
+          },
+          "deaths": 9,
+          "encounter_injuries": 15,
+          "encounter_outcome_counts": {
+            "close_call": 12,
+            "evaded": 15,
+            "hurt": 14,
+            "serious": 1
+          },
+          "encounters": 42,
+          "end_day": 50,
+          "games": 20,
+          "gate_trigger_rate": 0.4457013574660634,
+          "injuries": 89,
+          "injuries_per_encounter": 0.35714285714285715,
+          "mean_end_stats": {
+            "food": 32.25,
+            "health": 39.38333333333334,
+            "hunger": 50.0,
+            "stamina": 17.066666666666666,
+            "stress": 100.0,
+            "thirst": 50.0,
+            "water": 32.65
+          },
+          "near_miss_rate": 0.7868020304568528,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.16,
+            "dusk": 0.0,
+            "night": 0.035
+          },
+          "per_player_interrupt_rate": 0.07,
+          "start_day": 41,
+          "window": 5,
+          "world_pause_rate": 0.18,
+          "zero_pause_games_percent": 5.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 3.6666666666666665,
+            "median": 3.5,
+            "p10": 1.0,
+            "p90": 7.0
+          },
+          "deaths": 14,
+          "encounter_injuries": 8,
+          "encounter_outcome_counts": {
+            "close_call": 8,
+            "evaded": 8,
+            "hurt": 8,
+            "serious": 0
+          },
+          "encounters": 24,
+          "end_day": 60,
+          "games": 20,
+          "gate_trigger_rate": 0.4017857142857143,
+          "injuries": 147,
+          "injuries_per_encounter": 0.3333333333333333,
+          "mean_end_stats": {
+            "food": 37.3,
+            "health": 16.25,
+            "hunger": 50.0,
+            "stamina": 3.9833333333333334,
+            "stress": 100.0,
+            "thirst": 50.0,
+            "water": 37.7
+          },
+          "near_miss_rate": 0.8222222222222222,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.085,
+            "dusk": 0.0,
+            "night": 0.035
+          },
+          "per_player_interrupt_rate": 0.04,
+          "start_day": 51,
+          "window": 6,
+          "world_pause_rate": 0.12,
+          "zero_pause_games_percent": 25.0
+        }
+      ]
+    },
+    {
+      "bot": "diplomat",
+      "cap_impact_counts": {
+        "cap_hits": 0,
+        "encounters": 0,
+        "tactics_effective": 0
+      },
+      "death_causes": {
+        "combat/injury": 0,
+        "dehydration": 59,
+        "other": 0,
+        "starvation": 1
+      },
+      "deaths": 60,
+      "deaths_before_day_15": 0,
+      "encounter_chance_floor_counts": {
+        "at_minimum": 5,
+        "evaluations": 1550
+      },
+      "encounter_injuries": 64,
+      "encounter_outcome_counts": {
+        "close_call": 25,
+        "evaded": 46,
+        "hurt": 58,
+        "serious": 6
+      },
+      "encounters": 135,
+      "food_zero_player_days": 2760,
+      "games": 20,
+      "injuries_per_encounter": 0.4740740740740741,
+      "option_outcome_counts": {
+        "ambush": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "barricade": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "eat": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "fight": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "flee": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "hide": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "hold": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "investigate": {
+          "deaths": 0,
+          "encounters": 135,
+          "injuries": 64
+        }
+      },
+      "option_usage_counts": {
+        "ambush": 0,
+        "barricade": 0,
+        "eat": 0,
+        "fight": 0,
+        "flee": 0,
+        "hide": 0,
+        "hold": 0,
+        "investigate": 135
+      },
+      "option_usage_shares": {
+        "ambush": 0.0,
+        "barricade": 0.0,
+        "eat": 0.0,
+        "fight": 0.0,
+        "flee": 0.0,
+        "hide": 0.0,
+        "hold": 0.0,
+        "investigate": 1.0
+      },
+      "options_over_60_percent": [
+        "investigate"
+      ],
+      "options_under_3_percent": [
+        "hide",
+        "ambush",
+        "barricade",
+        "flee",
+        "fight",
+        "eat",
+        "hold"
+      ],
+      "pause_rate_by_slot": {
+        "dawn": 0.0,
+        "day": 0.06,
+        "dusk": 0.0,
+        "night": 0.04666666666666667
+      },
+      "player_days": 3600,
+      "players": 3,
+      "resource_zero_player_days": 2760,
+      "target_days_1_20": {
+        "mean_days_between_world_pauses": 6.017857142857143,
+        "measured_days": 20,
+        "pause_days": 56,
+        "per_player_interrupt_rate": 0.051666666666666666,
+        "world_pause_rate": 0.14,
+        "zero_pause_games_percent": 0.0
+      },
+      "water_zero_player_days": 2760,
+      "windows": [
+        {
+          "days_between_world_pauses": {
+            "mean": 4.666666666666667,
+            "median": 4.0,
+            "p10": 1.0,
+            "p90": 8.3
+          },
+          "deaths": 0,
+          "encounter_injuries": 8,
+          "encounter_outcome_counts": {
+            "close_call": 6,
+            "evaded": 5,
+            "hurt": 8,
+            "serious": 0
+          },
+          "encounters": 19,
+          "end_day": 10,
+          "games": 20,
+          "gate_trigger_rate": 0.31583333333333335,
+          "injuries": 8,
+          "injuries_per_encounter": 0.42105263157894735,
+          "mean_end_stats": {
+            "food": 15.0,
+            "health": 99.3,
+            "hunger": 50.0,
+            "stamina": 96.95,
+            "stress": 35.16666666666667,
+            "thirst": 50.0,
+            "water": 15.0
+          },
+          "near_miss_rate": 0.9498680738786279,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.055,
+            "dusk": 0.0,
+            "night": 0.04
+          },
+          "per_player_interrupt_rate": 0.03166666666666667,
+          "start_day": 1,
+          "window": 1,
+          "world_pause_rate": 0.09,
+          "zero_pause_games_percent": 40.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 3.736842105263158,
+            "median": 3.0,
+            "p10": 1.0,
+            "p90": 8.300000000000004
+          },
+          "deaths": 0,
+          "encounter_injuries": 23,
+          "encounter_outcome_counts": {
+            "close_call": 4,
+            "evaded": 16,
+            "hurt": 20,
+            "serious": 3
+          },
+          "encounters": 43,
+          "end_day": 20,
+          "games": 20,
+          "gate_trigger_rate": 0.42833333333333334,
+          "injuries": 23,
+          "injuries_per_encounter": 0.5348837209302325,
+          "mean_end_stats": {
+            "food": 0.0,
+            "health": 94.71666666666667,
+            "hunger": 29.8,
+            "stamina": 88.51666666666667,
+            "stress": 45.7,
+            "thirst": 30.0,
+            "water": 0.0
+          },
+          "near_miss_rate": 0.9163424124513618,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.12,
+            "dusk": 0.0,
+            "night": 0.075
+          },
+          "per_player_interrupt_rate": 0.07166666666666667,
+          "start_day": 11,
+          "window": 2,
+          "world_pause_rate": 0.19,
+          "zero_pause_games_percent": 10.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 2.86,
+            "median": 2.0,
+            "p10": 1.0,
+            "p90": 5.100000000000001
+          },
+          "deaths": 3,
+          "encounter_injuries": 28,
+          "encounter_outcome_counts": {
+            "close_call": 12,
+            "evaded": 19,
+            "hurt": 25,
+            "serious": 3
+          },
+          "encounters": 59,
+          "end_day": 30,
+          "games": 20,
+          "gate_trigger_rate": 0.4508333333333333,
+          "injuries": 28,
+          "injuries_per_encounter": 0.4745762711864407,
+          "mean_end_stats": {
+            "food": 0.0,
+            "health": 34.18333333333333,
+            "hunger": 0.0,
+            "stamina": 76.96666666666667,
+            "stress": 56.333333333333336,
+            "thirst": 0.0,
+            "water": 0.0
+          },
+          "near_miss_rate": 0.8909426987060998,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.155,
+            "dusk": 0.0,
+            "night": 0.13
+          },
+          "per_player_interrupt_rate": 0.09833333333333333,
+          "start_day": 21,
+          "window": 3,
+          "world_pause_rate": 0.25,
+          "zero_pause_games_percent": 10.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 1.6153846153846154,
+            "median": 1,
+            "p10": 1.0,
+            "p90": 2.8000000000000007
+          },
+          "deaths": 57,
+          "encounter_injuries": 5,
+          "encounter_outcome_counts": {
+            "close_call": 3,
+            "evaded": 6,
+            "hurt": 5,
+            "serious": 0
+          },
+          "encounters": 14,
+          "end_day": 40,
+          "games": 20,
+          "gate_trigger_rate": 0.43609022556390975,
+          "injuries": 5,
+          "injuries_per_encounter": 0.35714285714285715,
+          "mean_end_stats": {
+            "food": 0.0,
+            "health": 0.0,
+            "hunger": 7.3,
+            "stamina": 74.91666666666666,
+            "stress": 66.53333333333333,
+            "thirst": 7.3,
+            "water": 0.0
+          },
+          "near_miss_rate": 0.8793103448275862,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.03,
+            "dusk": 0.0,
+            "night": 0.035
+          },
+          "per_player_interrupt_rate": 0.023333333333333334,
+          "start_day": 31,
+          "window": 4,
+          "world_pause_rate": 0.065,
+          "zero_pause_games_percent": 45.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": null,
+            "median": null,
+            "p10": null,
+            "p90": null
+          },
+          "deaths": 0,
+          "encounter_injuries": 0,
+          "encounter_outcome_counts": {
+            "close_call": 0,
+            "evaded": 0,
+            "hurt": 0,
+            "serious": 0
+          },
+          "encounters": 0,
+          "end_day": 50,
+          "games": 20,
+          "gate_trigger_rate": 0.0,
+          "injuries": 0,
+          "injuries_per_encounter": 0.0,
+          "mean_end_stats": {
+            "food": 0.0,
+            "health": 0.0,
+            "hunger": 17.3,
+            "stamina": 74.91666666666666,
+            "stress": 76.53333333333333,
+            "thirst": 17.3,
+            "water": 0.0
+          },
+          "near_miss_rate": 0.0,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.0,
+            "dusk": 0.0,
+            "night": 0.0
+          },
+          "per_player_interrupt_rate": 0.0,
+          "start_day": 41,
+          "window": 5,
+          "world_pause_rate": 0.0,
+          "zero_pause_games_percent": 100.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": null,
+            "median": null,
+            "p10": null,
+            "p90": null
+          },
+          "deaths": 0,
+          "encounter_injuries": 0,
+          "encounter_outcome_counts": {
+            "close_call": 0,
+            "evaded": 0,
+            "hurt": 0,
+            "serious": 0
+          },
+          "encounters": 0,
+          "end_day": 60,
+          "games": 20,
+          "gate_trigger_rate": 0.0,
+          "injuries": 0,
+          "injuries_per_encounter": 0.0,
+          "mean_end_stats": {
+            "food": 0.0,
+            "health": 0.0,
+            "hunger": 27.3,
+            "stamina": 74.91666666666666,
+            "stress": 86.53333333333333,
+            "thirst": 27.3,
+            "water": 0.0
+          },
+          "near_miss_rate": 0.0,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.0,
+            "dusk": 0.0,
+            "night": 0.0
+          },
+          "per_player_interrupt_rate": 0.0,
+          "start_day": 51,
+          "window": 6,
+          "world_pause_rate": 0.0,
+          "zero_pause_games_percent": 100.0
+        }
+      ]
+    },
+    {
+      "bot": "aggressive",
+      "cap_impact_counts": {
+        "cap_hits": 0,
+        "encounters": 0,
+        "tactics_effective": 0
+      },
+      "death_causes": {
+        "combat/injury": 32,
+        "dehydration": 12,
+        "other": 11,
+        "starvation": 5
+      },
+      "deaths": 60,
+      "deaths_before_day_15": 5,
+      "encounter_chance_floor_counts": {
+        "at_minimum": 8,
+        "evaluations": 538
+      },
+      "encounter_injuries": 56,
+      "encounter_outcome_counts": {
+        "close_call": 46,
+        "evaded": 59,
+        "hurt": 48,
+        "serious": 8
+      },
+      "encounters": 161,
+      "food_zero_player_days": 2817,
+      "games": 20,
+      "injuries_per_encounter": 0.34782608695652173,
+      "option_outcome_counts": {
+        "ambush": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "barricade": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "eat": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "fight": {
+          "deaths": 1,
+          "encounters": 123,
+          "injuries": 39
+        },
+        "flee": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "hide": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "hold": {
+          "deaths": 1,
+          "encounters": 38,
+          "injuries": 17
+        },
+        "investigate": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        }
+      },
+      "option_usage_counts": {
+        "ambush": 0,
+        "barricade": 0,
+        "eat": 0,
+        "fight": 123,
+        "flee": 0,
+        "hide": 0,
+        "hold": 38,
+        "investigate": 0
+      },
+      "option_usage_shares": {
+        "ambush": 0.0,
+        "barricade": 0.0,
+        "eat": 0.0,
+        "fight": 0.7639751552795031,
+        "flee": 0.0,
+        "hide": 0.0,
+        "hold": 0.2360248447204969,
+        "investigate": 0.0
+      },
+      "options_over_60_percent": [
+        "fight"
+      ],
+      "options_under_3_percent": [
+        "investigate",
+        "hide",
+        "ambush",
+        "barricade",
+        "flee",
+        "eat"
+      ],
+      "pause_rate_by_slot": {
+        "dawn": 0.0,
+        "day": 0.08333333333333333,
+        "dusk": 0.0,
+        "night": 0.0
+      },
+      "player_days": 3600,
+      "players": 3,
+      "resource_zero_player_days": 2817,
+      "target_days_1_20": {
+        "mean_days_between_world_pauses": 6.1020408163265305,
+        "measured_days": 20,
+        "pause_days": 49,
+        "per_player_interrupt_rate": 0.075,
+        "world_pause_rate": 0.1225,
+        "zero_pause_games_percent": 0.0
+      },
+      "water_zero_player_days": 2739,
+      "windows": [
+        {
+          "days_between_world_pauses": {
+            "mean": 6.043478260869565,
+            "median": 7,
+            "p10": 3.0,
+            "p90": 7.0
+          },
+          "deaths": 0,
+          "encounter_injuries": 12,
+          "encounter_outcome_counts": {
+            "close_call": 14,
+            "evaded": 15,
+            "hurt": 9,
+            "serious": 3
+          },
+          "encounters": 41,
+          "end_day": 10,
+          "games": 20,
+          "gate_trigger_rate": 0.1962962962962963,
+          "injuries": 31,
+          "injuries_per_encounter": 0.2926829268292683,
+          "mean_end_stats": {
+            "food": 11.85,
+            "health": 92.96666666666667,
+            "hunger": 50.0,
+            "stamina": 82.53333333333333,
+            "stress": 32.16666666666667,
+            "thirst": 50.0,
+            "water": 15.0
+          },
+          "near_miss_rate": 0.9622641509433962,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.115,
+            "dusk": 0.0,
+            "night": 0.0
+          },
+          "per_player_interrupt_rate": 0.06833333333333333,
+          "start_day": 1,
+          "window": 1,
+          "world_pause_rate": 0.115,
+          "zero_pause_games_percent": 5.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 3.8076923076923075,
+            "median": 4.0,
+            "p10": 2.0,
+            "p90": 4.5
+          },
+          "deaths": 12,
+          "encounter_injuries": 21,
+          "encounter_outcome_counts": {
+            "close_call": 15,
+            "evaded": 13,
+            "hurt": 19,
+            "serious": 2
+          },
+          "encounters": 49,
+          "end_day": 20,
+          "games": 20,
+          "gate_trigger_rate": 0.2961460446247465,
+          "injuries": 164,
+          "injuries_per_encounter": 0.42857142857142855,
+          "mean_end_stats": {
+            "food": 0.0,
+            "health": 58.95,
+            "hunger": 22.2,
+            "stamina": 42.65,
+            "stress": 55.25,
+            "thirst": 30.8,
+            "water": 0.0
+          },
+          "near_miss_rate": 0.958904109589041,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.13,
+            "dusk": 0.0,
+            "night": 0.0
+          },
+          "per_player_interrupt_rate": 0.08166666666666667,
+          "start_day": 11,
+          "window": 2,
+          "world_pause_rate": 0.13,
+          "zero_pause_games_percent": 0.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 2.6122448979591835,
+            "median": 1,
+            "p10": 1.0,
+            "p90": 7.0
+          },
+          "deaths": 41,
+          "encounter_injuries": 23,
+          "encounter_outcome_counts": {
+            "close_call": 17,
+            "evaded": 29,
+            "hurt": 20,
+            "serious": 3
+          },
+          "encounters": 69,
+          "end_day": 30,
+          "games": 20,
+          "gate_trigger_rate": 0.3657587548638132,
+          "injuries": 169,
+          "injuries_per_encounter": 0.3333333333333333,
+          "mean_end_stats": {
+            "food": 0.0,
+            "health": 1.8,
+            "hunger": 3.1,
+            "stamina": 7.183333333333333,
+            "stress": 79.61666666666666,
+            "thirst": 5.1,
+            "water": 0.0
+          },
+          "near_miss_rate": 0.7978723404255319,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.245,
+            "dusk": 0.0,
+            "night": 0.0
+          },
+          "per_player_interrupt_rate": 0.115,
+          "start_day": 21,
+          "window": 3,
+          "world_pause_rate": 0.245,
+          "zero_pause_games_percent": 5.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 1.0,
+            "median": 1.0,
+            "p10": 1.0,
+            "p90": 1.0
+          },
+          "deaths": 7,
+          "encounter_injuries": 0,
+          "encounter_outcome_counts": {
+            "close_call": 0,
+            "evaded": 2,
+            "hurt": 0,
+            "serious": 0
+          },
+          "encounters": 2,
+          "end_day": 40,
+          "games": 20,
+          "gate_trigger_rate": 0.375,
+          "injuries": 8,
+          "injuries_per_encounter": 0.0,
+          "mean_end_stats": {
+            "food": 0.0,
+            "health": 0.0,
+            "hunger": 12.8,
+            "stamina": 4.033333333333333,
+            "stress": 86.08333333333334,
+            "thirst": 14.8,
+            "water": 0.0
+          },
+          "near_miss_rate": 0.3333333333333333,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.01,
+            "dusk": 0.0,
+            "night": 0.0
+          },
+          "per_player_interrupt_rate": 0.0033333333333333335,
+          "start_day": 31,
+          "window": 4,
+          "world_pause_rate": 0.01,
+          "zero_pause_games_percent": 90.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": null,
+            "median": null,
+            "p10": null,
+            "p90": null
+          },
+          "deaths": 0,
+          "encounter_injuries": 0,
+          "encounter_outcome_counts": {
+            "close_call": 0,
+            "evaded": 0,
+            "hurt": 0,
+            "serious": 0
+          },
+          "encounters": 0,
+          "end_day": 50,
+          "games": 20,
+          "gate_trigger_rate": 0.0,
+          "injuries": 0,
+          "injuries_per_encounter": 0.0,
+          "mean_end_stats": {
+            "food": 0.0,
+            "health": 0.0,
+            "hunger": 22.8,
+            "stamina": 4.033333333333333,
+            "stress": 91.36666666666666,
+            "thirst": 24.65,
+            "water": 0.0
+          },
+          "near_miss_rate": 0.0,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.0,
+            "dusk": 0.0,
+            "night": 0.0
+          },
+          "per_player_interrupt_rate": 0.0,
+          "start_day": 41,
+          "window": 5,
+          "world_pause_rate": 0.0,
+          "zero_pause_games_percent": 100.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": null,
+            "median": null,
+            "p10": null,
+            "p90": null
+          },
+          "deaths": 0,
+          "encounter_injuries": 0,
+          "encounter_outcome_counts": {
+            "close_call": 0,
+            "evaded": 0,
+            "hurt": 0,
+            "serious": 0
+          },
+          "encounters": 0,
+          "end_day": 60,
+          "games": 20,
+          "gate_trigger_rate": 0.0,
+          "injuries": 0,
+          "injuries_per_encounter": 0.0,
+          "mean_end_stats": {
+            "food": 0.0,
+            "health": 0.0,
+            "hunger": 32.75,
+            "stamina": 4.033333333333333,
+            "stress": 95.58333333333334,
+            "thirst": 34.15,
+            "water": 0.0
+          },
+          "near_miss_rate": 0.0,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.0,
+            "dusk": 0.0,
+            "night": 0.0
+          },
+          "per_player_interrupt_rate": 0.0,
+          "start_day": 51,
+          "window": 6,
+          "world_pause_rate": 0.0,
+          "zero_pause_games_percent": 100.0
+        }
+      ]
+    },
+    {
+      "bot": "random",
+      "cap_impact_counts": {
+        "cap_hits": 0,
+        "encounters": 0,
+        "tactics_effective": 0
+      },
+      "death_causes": {
+        "combat/injury": 19,
+        "dehydration": 22,
+        "other": 9,
+        "starvation": 5
+      },
+      "deaths": 55,
+      "deaths_before_day_15": 2,
+      "encounter_chance_floor_counts": {
+        "at_minimum": 6,
+        "evaluations": 1511
+      },
+      "encounter_injuries": 76,
+      "encounter_outcome_counts": {
+        "close_call": 37,
+        "evaded": 62,
+        "hurt": 66,
+        "serious": 10
+      },
+      "encounters": 176,
+      "food_zero_player_days": 1608,
+      "games": 20,
+      "injuries_per_encounter": 0.4318181818181818,
+      "option_outcome_counts": {
+        "ambush": {
+          "deaths": 0,
+          "encounters": 3,
+          "injuries": 0
+        },
+        "barricade": {
+          "deaths": 0,
+          "encounters": 17,
+          "injuries": 7
+        },
+        "eat": {
+          "deaths": 0,
+          "encounters": 33,
+          "injuries": 14
+        },
+        "fight": {
+          "deaths": 0,
+          "encounters": 24,
+          "injuries": 11
+        },
+        "flee": {
+          "deaths": 0,
+          "encounters": 22,
+          "injuries": 11
+        },
+        "hide": {
+          "deaths": 1,
+          "encounters": 29,
+          "injuries": 11
+        },
+        "hold": {
+          "deaths": 0,
+          "encounters": 32,
+          "injuries": 13
+        },
+        "investigate": {
+          "deaths": 0,
+          "encounters": 15,
+          "injuries": 9
+        }
+      },
+      "option_usage_counts": {
+        "ambush": 3,
+        "barricade": 17,
+        "eat": 33,
+        "fight": 24,
+        "flee": 22,
+        "hide": 29,
+        "hold": 32,
+        "investigate": 15
+      },
+      "option_usage_shares": {
+        "ambush": 0.017142857142857144,
+        "barricade": 0.09714285714285714,
+        "eat": 0.18857142857142858,
+        "fight": 0.13714285714285715,
+        "flee": 0.12571428571428572,
+        "hide": 0.1657142857142857,
+        "hold": 0.18285714285714286,
+        "investigate": 0.08571428571428572
+      },
+      "options_over_60_percent": [],
+      "options_under_3_percent": [
+        "ambush"
+      ],
+      "pause_rate_by_slot": {
+        "dawn": 0.0,
+        "day": 0.09416666666666666,
+        "dusk": 0.0,
+        "night": 0.043333333333333335
+      },
+      "player_days": 3600,
+      "players": 3,
+      "resource_zero_player_days": 1608,
+      "target_days_1_20": {
+        "mean_days_between_world_pauses": 6.145833333333333,
+        "measured_days": 20,
+        "pause_days": 48,
+        "per_player_interrupt_rate": 0.04416666666666667,
+        "world_pause_rate": 0.12,
+        "zero_pause_games_percent": 10.0
+      },
+      "water_zero_player_days": 1509,
+      "windows": [
+        {
+          "days_between_world_pauses": {
+            "mean": 4.923076923076923,
+            "median": 5,
+            "p10": 1.2000000000000002,
+            "p90": 7.0
+          },
+          "deaths": 0,
+          "encounter_injuries": 6,
+          "encounter_outcome_counts": {
+            "close_call": 5,
+            "evaded": 3,
+            "hurt": 5,
+            "serious": 1
+          },
+          "encounters": 14,
+          "end_day": 10,
+          "games": 20,
+          "gate_trigger_rate": 0.28108672936259144,
+          "injuries": 24,
+          "injuries_per_encounter": 0.42857142857142855,
+          "mean_end_stats": {
+            "food": 29.25,
+            "health": 96.13333333333334,
+            "hunger": 49.81666666666667,
+            "stamina": 88.78333333333333,
+            "stress": 36.4,
+            "thirst": 50.0,
+            "water": 29.8
+          },
+          "near_miss_rate": 0.966542750929368,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.05,
+            "dusk": 0.0,
+            "night": 0.02
+          },
+          "per_player_interrupt_rate": 0.023333333333333334,
+          "start_day": 1,
+          "window": 1,
+          "world_pause_rate": 0.065,
+          "zero_pause_games_percent": 60.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 3.3714285714285714,
+            "median": 3,
+            "p10": 1.0,
+            "p90": 6.0
+          },
+          "deaths": 5,
+          "encounter_injuries": 19,
+          "encounter_outcome_counts": {
+            "close_call": 4,
+            "evaded": 16,
+            "hurt": 18,
+            "serious": 1
+          },
+          "encounters": 39,
+          "end_day": 20,
+          "games": 20,
+          "gate_trigger_rate": 0.3689538807649044,
+          "injuries": 75,
+          "injuries_per_encounter": 0.48717948717948717,
+          "mean_end_stats": {
+            "food": 16.0,
+            "health": 85.76666666666667,
+            "hunger": 48.43333333333333,
+            "stamina": 73.61666666666666,
+            "stress": 52.46666666666666,
+            "thirst": 49.2,
+            "water": 17.3
+          },
+          "near_miss_rate": 0.9024390243902439,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.135,
+            "dusk": 0.0,
+            "night": 0.04
+          },
+          "per_player_interrupt_rate": 0.065,
+          "start_day": 11,
+          "window": 2,
+          "world_pause_rate": 0.175,
+          "zero_pause_games_percent": 20.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 3.2954545454545454,
+            "median": 3.0,
+            "p10": 1.0,
+            "p90": 7.0
+          },
+          "deaths": 2,
+          "encounter_injuries": 19,
+          "encounter_outcome_counts": {
+            "close_call": 12,
+            "evaded": 17,
+            "hurt": 15,
+            "serious": 4
+          },
+          "encounters": 48,
+          "end_day": 30,
+          "games": 20,
+          "gate_trigger_rate": 0.39753086419753086,
+          "injuries": 86,
+          "injuries_per_encounter": 0.3958333333333333,
+          "mean_end_stats": {
+            "food": 6.7,
+            "health": 73.63333333333334,
+            "hunger": 34.95,
+            "stamina": 58.56666666666666,
+            "stress": 66.43333333333334,
+            "thirst": 39.25,
+            "water": 7.95
+          },
+          "near_miss_rate": 0.8975155279503105,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.15,
+            "dusk": 0.0,
+            "night": 0.075
+          },
+          "per_player_interrupt_rate": 0.08,
+          "start_day": 21,
+          "window": 3,
+          "world_pause_rate": 0.22,
+          "zero_pause_games_percent": 5.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 2.9166666666666665,
+            "median": 3.0,
+            "p10": 1.0,
+            "p90": 5.0
+          },
+          "deaths": 10,
+          "encounter_injuries": 15,
+          "encounter_outcome_counts": {
+            "close_call": 10,
+            "evaded": 12,
+            "hurt": 13,
+            "serious": 2
+          },
+          "encounters": 37,
+          "end_day": 40,
+          "games": 20,
+          "gate_trigger_rate": 0.38024357239512857,
+          "injuries": 90,
+          "injuries_per_encounter": 0.40540540540540543,
+          "mean_end_stats": {
+            "food": 4.45,
+            "health": 47.85,
+            "hunger": 18.516666666666666,
+            "stamina": 41.78333333333333,
+            "stress": 77.7,
+            "thirst": 23.05,
+            "water": 5.5
+          },
+          "near_miss_rate": 0.8825622775800712,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.115,
+            "dusk": 0.0,
+            "night": 0.065
+          },
+          "per_player_interrupt_rate": 0.06166666666666667,
+          "start_day": 31,
+          "window": 4,
+          "world_pause_rate": 0.18,
+          "zero_pause_games_percent": 25.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 3.52,
+            "median": 2,
+            "p10": 1.0,
+            "p90": 8.600000000000001
+          },
+          "deaths": 23,
+          "encounter_injuries": 11,
+          "encounter_outcome_counts": {
+            "close_call": 5,
+            "evaded": 10,
+            "hurt": 9,
+            "serious": 2
+          },
+          "encounters": 26,
+          "end_day": 50,
+          "games": 20,
+          "gate_trigger_rate": 0.4186046511627907,
+          "injuries": 55,
+          "injuries_per_encounter": 0.4230769230769231,
+          "mean_end_stats": {
+            "food": 3.0,
+            "health": 18.85,
+            "hunger": 13.166666666666666,
+            "stamina": 34.78333333333333,
+            "stress": 84.35,
+            "thirst": 14.85,
+            "water": 3.8
+          },
+          "near_miss_rate": 0.8838383838383839,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.085,
+            "dusk": 0.0,
+            "night": 0.04
+          },
+          "per_player_interrupt_rate": 0.043333333333333335,
+          "start_day": 41,
+          "window": 5,
+          "world_pause_rate": 0.125,
+          "zero_pause_games_percent": 40.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 3.1,
+            "median": 2.0,
+            "p10": 1.0,
+            "p90": 6.1
+          },
+          "deaths": 15,
+          "encounter_injuries": 6,
+          "encounter_outcome_counts": {
+            "close_call": 1,
+            "evaded": 4,
+            "hurt": 6,
+            "serious": 0
+          },
+          "encounters": 12,
+          "end_day": 60,
+          "games": 20,
+          "gate_trigger_rate": 0.391025641025641,
+          "injuries": 35,
+          "injuries_per_encounter": 0.5,
+          "mean_end_stats": {
+            "food": 2.8,
+            "health": 6.35,
+            "hunger": 16.633333333333333,
+            "stamina": 29.916666666666668,
+            "stress": 89.51666666666667,
+            "thirst": 17.45,
+            "water": 3.5
+          },
+          "near_miss_rate": 0.8032786885245902,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.03,
+            "dusk": 0.0,
+            "night": 0.02
+          },
+          "per_player_interrupt_rate": 0.02,
+          "start_day": 51,
+          "window": 6,
+          "world_pause_rate": 0.05,
+          "zero_pause_games_percent": 70.0
+        }
+      ]
+    },
+    {
+      "bot": "careful_planned",
+      "cap_impact_counts": {
+        "cap_hits": 0,
+        "encounters": 170,
+        "tactics_effective": 170
+      },
+      "death_causes": {
+        "combat/injury": 0,
+        "dehydration": 0,
+        "other": 0,
+        "starvation": 0
+      },
+      "deaths": 0,
+      "deaths_before_day_15": 0,
+      "encounter_chance_floor_counts": {
+        "at_minimum": 26,
+        "evaluations": 2637
+      },
+      "encounter_injuries": 58,
+      "encounter_outcome_counts": {
+        "close_call": 56,
+        "evaded": 56,
+        "hurt": 51,
+        "serious": 7
+      },
+      "encounters": 170,
+      "food_zero_player_days": 0,
+      "games": 20,
+      "injuries_per_encounter": 0.3411764705882353,
+      "option_outcome_counts": {
+        "ambush": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "barricade": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "eat": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "fight": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "flee": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "hide": {
+          "deaths": 0,
+          "encounters": 170,
+          "injuries": 58
+        },
+        "hold": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "investigate": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        }
+      },
+      "option_usage_counts": {
+        "ambush": 0,
+        "barricade": 0,
+        "eat": 0,
+        "fight": 0,
+        "flee": 0,
+        "hide": 170,
+        "hold": 0,
+        "investigate": 0
+      },
+      "option_usage_shares": {
+        "ambush": 0.0,
+        "barricade": 0.0,
+        "eat": 0.0,
+        "fight": 0.0,
+        "flee": 0.0,
+        "hide": 1.0,
+        "hold": 0.0,
+        "investigate": 0.0
+      },
+      "options_over_60_percent": [
+        "hide"
+      ],
+      "options_under_3_percent": [
+        "investigate",
+        "ambush",
+        "barricade",
+        "flee",
+        "fight",
+        "eat",
+        "hold"
+      ],
+      "pause_rate_by_slot": {
+        "dawn": 0.0,
+        "day": 0.0,
+        "dusk": 0.0,
+        "night": 0.12916666666666668
+      },
+      "player_days": 3600,
+      "players": 3,
+      "resource_zero_player_days": 0,
+      "target_days_1_20": {
+        "mean_days_between_world_pauses": 7.896551724137931,
+        "measured_days": 20,
+        "pause_days": 29,
+        "per_player_interrupt_rate": 0.02666666666666667,
+        "world_pause_rate": 0.0725,
+        "zero_pause_games_percent": 30.0
+      },
+      "water_zero_player_days": 0,
+      "windows": [
+        {
+          "days_between_world_pauses": {
+            "mean": 5.3,
+            "median": 5.0,
+            "p10": 1.0,
+            "p90": 9.0
+          },
+          "deaths": 0,
+          "encounter_injuries": 2,
+          "encounter_outcome_counts": {
+            "close_call": 4,
+            "evaded": 4,
+            "hurt": 2,
+            "serious": 0
+          },
+          "encounters": 10,
+          "end_day": 10,
+          "games": 20,
+          "gate_trigger_rate": 0.25166666666666665,
+          "injuries": 2,
+          "injuries_per_encounter": 0.2,
+          "mean_end_stats": {
+            "food": 33.0,
+            "health": 99.83333333333334,
+            "hunger": 50.0,
+            "stamina": 99.38333333333334,
+            "stress": 20.133333333333333,
+            "thirst": 50.0,
+            "water": 33.0
+          },
+          "near_miss_rate": 0.9668874172185431,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.0,
+            "dusk": 0.0,
+            "night": 0.05
+          },
+          "per_player_interrupt_rate": 0.016666666666666666,
+          "start_day": 1,
+          "window": 1,
+          "world_pause_rate": 0.05,
+          "zero_pause_games_percent": 65.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 5.0,
+            "median": 5,
+            "p10": 1.0,
+            "p90": 9.0
+          },
+          "deaths": 0,
+          "encounter_injuries": 8,
+          "encounter_outcome_counts": {
+            "close_call": 7,
+            "evaded": 7,
+            "hurt": 6,
+            "serious": 2
+          },
+          "encounters": 22,
+          "end_day": 20,
+          "games": 20,
+          "gate_trigger_rate": 0.35333333333333333,
+          "injuries": 8,
+          "injuries_per_encounter": 0.36363636363636365,
+          "mean_end_stats": {
+            "food": 26.9,
+            "health": 99.1,
+            "hunger": 50.0,
+            "stamina": 98.68333333333334,
+            "stress": 20.366666666666667,
+            "thirst": 50.0,
+            "water": 27.0
+          },
+          "near_miss_rate": 0.9481132075471698,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.0,
+            "dusk": 0.0,
+            "night": 0.095
+          },
+          "per_player_interrupt_rate": 0.03666666666666667,
+          "start_day": 11,
+          "window": 2,
+          "world_pause_rate": 0.095,
+          "zero_pause_games_percent": 40.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 3.689655172413793,
+            "median": 3,
+            "p10": 1.0,
+            "p90": 8.0
+          },
+          "deaths": 0,
+          "encounter_injuries": 10,
+          "encounter_outcome_counts": {
+            "close_call": 12,
+            "evaded": 7,
+            "hurt": 9,
+            "serious": 1
+          },
+          "encounters": 29,
+          "end_day": 30,
+          "games": 20,
+          "gate_trigger_rate": 0.39,
+          "injuries": 10,
+          "injuries_per_encounter": 0.3448275862068966,
+          "mean_end_stats": {
+            "food": 38.85,
+            "health": 99.28333333333333,
+            "hunger": 50.0,
+            "stamina": 97.81666666666666,
+            "stress": 35.6,
+            "thirst": 50.0,
+            "water": 39.0
+          },
+          "near_miss_rate": 0.938034188034188,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.0,
+            "dusk": 0.0,
+            "night": 0.145
+          },
+          "per_player_interrupt_rate": 0.04833333333333333,
+          "start_day": 21,
+          "window": 3,
+          "world_pause_rate": 0.145,
+          "zero_pause_games_percent": 30.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 3.3666666666666667,
+            "median": 3.0,
+            "p10": 1.0,
+            "p90": 7.100000000000001
+          },
+          "deaths": 0,
+          "encounter_injuries": 14,
+          "encounter_outcome_counts": {
+            "close_call": 10,
+            "evaded": 10,
+            "hurt": 11,
+            "serious": 3
+          },
+          "encounters": 34,
+          "end_day": 40,
+          "games": 20,
+          "gate_trigger_rate": 0.4008333333333333,
+          "injuries": 17,
+          "injuries_per_encounter": 0.4117647058823529,
+          "mean_end_stats": {
+            "food": 38.7,
+            "health": 97.9,
+            "hunger": 50.0,
+            "stamina": 94.98333333333333,
+            "stress": 41.266666666666666,
+            "thirst": 50.0,
+            "water": 39.0
+          },
+          "near_miss_rate": 0.9293139293139293,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.0,
+            "dusk": 0.0,
+            "night": 0.15
+          },
+          "per_player_interrupt_rate": 0.056666666666666664,
+          "start_day": 31,
+          "window": 4,
+          "world_pause_rate": 0.15,
+          "zero_pause_games_percent": 30.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 3.0606060606060606,
+            "median": 3,
+            "p10": 1.0,
+            "p90": 6.0
+          },
+          "deaths": 0,
+          "encounter_injuries": 10,
+          "encounter_outcome_counts": {
+            "close_call": 12,
+            "evaded": 14,
+            "hurt": 10,
+            "serious": 0
+          },
+          "encounters": 36,
+          "end_day": 50,
+          "games": 20,
+          "gate_trigger_rate": 0.4,
+          "injuries": 12,
+          "injuries_per_encounter": 0.2777777777777778,
+          "mean_end_stats": {
+            "food": 26.7,
+            "health": 99.76666666666667,
+            "hunger": 50.0,
+            "stamina": 98.88333333333334,
+            "stress": 37.06666666666667,
+            "thirst": 50.0,
+            "water": 27.0
+          },
+          "near_miss_rate": 0.925,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.0,
+            "dusk": 0.0,
+            "night": 0.165
+          },
+          "per_player_interrupt_rate": 0.06,
+          "start_day": 41,
+          "window": 5,
+          "world_pause_rate": 0.165,
+          "zero_pause_games_percent": 15.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 3.5,
+            "median": 2.0,
+            "p10": 1.0,
+            "p90": 7.0
+          },
+          "deaths": 0,
+          "encounter_injuries": 14,
+          "encounter_outcome_counts": {
+            "close_call": 11,
+            "evaded": 14,
+            "hurt": 13,
+            "serious": 1
+          },
+          "encounters": 39,
+          "end_day": 60,
+          "games": 20,
+          "gate_trigger_rate": 0.40166666666666667,
+          "injuries": 14,
+          "injuries_per_encounter": 0.358974358974359,
+          "mean_end_stats": {
+            "food": 32.65,
+            "health": 99.13333333333334,
+            "hunger": 50.0,
+            "stamina": 98.7,
+            "stress": 47.53333333333333,
+            "thirst": 50.0,
+            "water": 33.0
+          },
+          "near_miss_rate": 0.9190871369294605,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.0,
+            "dusk": 0.0,
+            "night": 0.17
+          },
+          "per_player_interrupt_rate": 0.065,
+          "start_day": 51,
+          "window": 6,
+          "world_pause_rate": 0.17,
+          "zero_pause_games_percent": 15.0
+        }
+      ]
+    },
+    {
+      "bot": "careful_sloppy",
+      "cap_impact_counts": {
+        "cap_hits": 0,
+        "encounters": 0,
+        "tactics_effective": 0
+      },
+      "death_causes": {
+        "combat/injury": 27,
+        "dehydration": 0,
+        "other": 9,
+        "starvation": 0
+      },
+      "deaths": 36,
+      "deaths_before_day_15": 1,
+      "encounter_chance_floor_counts": {
+        "at_minimum": 4,
+        "evaluations": 2544
+      },
+      "encounter_injuries": 163,
+      "encounter_outcome_counts": {
+        "close_call": 105,
+        "evaded": 159,
+        "hurt": 140,
+        "serious": 23
+      },
+      "encounters": 428,
+      "food_zero_player_days": 0,
+      "games": 20,
+      "injuries_per_encounter": 0.3808411214953271,
+      "option_outcome_counts": {
+        "ambush": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "barricade": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "eat": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "fight": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "flee": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "hide": {
+          "deaths": 1,
+          "encounters": 308,
+          "injuries": 111
+        },
+        "hold": {
+          "deaths": 3,
+          "encounters": 119,
+          "injuries": 52
+        },
+        "investigate": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        }
+      },
+      "option_usage_counts": {
+        "ambush": 0,
+        "barricade": 0,
+        "eat": 0,
+        "fight": 0,
+        "flee": 0,
+        "hide": 308,
+        "hold": 119,
+        "investigate": 0
+      },
+      "option_usage_shares": {
+        "ambush": 0.0,
+        "barricade": 0.0,
+        "eat": 0.0,
+        "fight": 0.0,
+        "flee": 0.0,
+        "hide": 0.7213114754098361,
+        "hold": 0.2786885245901639,
+        "investigate": 0.0
+      },
+      "options_over_60_percent": [
+        "hide"
+      ],
+      "options_under_3_percent": [
+        "investigate",
+        "ambush",
+        "barricade",
+        "flee",
+        "fight",
+        "eat"
+      ],
+      "pause_rate_by_slot": {
+        "dawn": 0.0,
+        "day": 0.0,
+        "dusk": 0.0,
+        "night": 0.29833333333333334
+      },
+      "player_days": 3600,
+      "players": 3,
+      "resource_zero_player_days": 0,
+      "target_days_1_20": {
+        "mean_days_between_world_pauses": 4.066666666666666,
+        "measured_days": 20,
+        "pause_days": 90,
+        "per_player_interrupt_rate": 0.08416666666666667,
+        "world_pause_rate": 0.225,
+        "zero_pause_games_percent": 0.0
+      },
+      "water_zero_player_days": 0,
+      "windows": [
+        {
+          "days_between_world_pauses": {
+            "mean": 3.3333333333333335,
+            "median": 2.0,
+            "p10": 1.0,
+            "p90": 8.0
+          },
+          "deaths": 0,
+          "encounter_injuries": 12,
+          "encounter_outcome_counts": {
+            "close_call": 8,
+            "evaded": 10,
+            "hurt": 10,
+            "serious": 2
+          },
+          "encounters": 30,
+          "end_day": 10,
+          "games": 20,
+          "gate_trigger_rate": 0.3358333333333333,
+          "injuries": 100,
+          "injuries_per_encounter": 0.4,
+          "mean_end_stats": {
+            "food": 32.9,
+            "health": 86.55,
+            "hunger": 50.0,
+            "stamina": 66.46666666666667,
+            "stress": 32.0,
+            "thirst": 50.0,
+            "water": 33.0
+          },
+          "near_miss_rate": 0.9255583126550868,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.0,
+            "dusk": 0.0,
+            "night": 0.15
+          },
+          "per_player_interrupt_rate": 0.05,
+          "start_day": 1,
+          "window": 1,
+          "world_pause_rate": 0.15,
+          "zero_pause_games_percent": 40.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 2.7666666666666666,
+            "median": 2.0,
+            "p10": 1.0,
+            "p90": 5.0
+          },
+          "deaths": 1,
+          "encounter_injuries": 25,
+          "encounter_outcome_counts": {
+            "close_call": 12,
+            "evaded": 34,
+            "hurt": 22,
+            "serious": 3
+          },
+          "encounters": 71,
+          "end_day": 20,
+          "games": 20,
+          "gate_trigger_rate": 0.4536256323777403,
+          "injuries": 209,
+          "injuries_per_encounter": 0.352112676056338,
+          "mean_end_stats": {
+            "food": 27.0,
+            "health": 88.75,
+            "hunger": 50.0,
+            "stamina": 61.63333333333334,
+            "stress": 58.4,
+            "thirst": 50.0,
+            "water": 27.25
+          },
+          "near_miss_rate": 0.8680297397769516,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.0,
+            "dusk": 0.0,
+            "night": 0.3
+          },
+          "per_player_interrupt_rate": 0.11833333333333333,
+          "start_day": 11,
+          "window": 2,
+          "world_pause_rate": 0.3,
+          "zero_pause_games_percent": 0.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 2.295774647887324,
+            "median": 2,
+            "p10": 1,
+            "p90": 5
+          },
+          "deaths": 11,
+          "encounter_injuries": 40,
+          "encounter_outcome_counts": {
+            "close_call": 25,
+            "evaded": 29,
+            "hurt": 32,
+            "serious": 8
+          },
+          "encounters": 94,
+          "end_day": 30,
+          "games": 20,
+          "gate_trigger_rate": 0.48484848484848486,
+          "injuries": 374,
+          "injuries_per_encounter": 0.425531914893617,
+          "mean_end_stats": {
+            "food": 39.3,
+            "health": 44.06666666666667,
+            "hunger": 50.0,
+            "stamina": 14.366666666666665,
+            "stress": 90.1,
+            "thirst": 50.0,
+            "water": 39.95
+          },
+          "near_miss_rate": 0.8272058823529411,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.0,
+            "dusk": 0.0,
+            "night": 0.355
+          },
+          "per_player_interrupt_rate": 0.15666666666666668,
+          "start_day": 21,
+          "window": 3,
+          "world_pause_rate": 0.355,
+          "zero_pause_games_percent": 5.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 2.3194444444444446,
+            "median": 2.0,
+            "p10": 1.0,
+            "p90": 4.899999999999999
+          },
+          "deaths": 6,
+          "encounter_injuries": 29,
+          "encounter_outcome_counts": {
+            "close_call": 26,
+            "evaded": 30,
+            "hurt": 25,
+            "serious": 4
+          },
+          "encounters": 85,
+          "end_day": 40,
+          "games": 20,
+          "gate_trigger_rate": 0.5047318611987381,
+          "injuries": 241,
+          "injuries_per_encounter": 0.3411764705882353,
+          "mean_end_stats": {
+            "food": 38.95,
+            "health": 32.7,
+            "hunger": 50.0,
+            "stamina": 0.85,
+            "stress": 97.1,
+            "thirst": 50.0,
+            "water": 39.8
+          },
+          "near_miss_rate": 0.8229166666666666,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.0,
+            "dusk": 0.0,
+            "night": 0.36
+          },
+          "per_player_interrupt_rate": 0.14166666666666666,
+          "start_day": 31,
+          "window": 4,
+          "world_pause_rate": 0.36,
+          "zero_pause_games_percent": 0.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 2.1739130434782608,
+            "median": 2,
+            "p10": 1.0,
+            "p90": 4.0
+          },
+          "deaths": 12,
+          "encounter_injuries": 31,
+          "encounter_outcome_counts": {
+            "close_call": 17,
+            "evaded": 28,
+            "hurt": 30,
+            "serious": 1
+          },
+          "encounters": 77,
+          "end_day": 50,
+          "games": 20,
+          "gate_trigger_rate": 0.5149136577708007,
+          "injuries": 124,
+          "injuries_per_encounter": 0.4025974025974026,
+          "mean_end_stats": {
+            "food": 34.2,
+            "health": 40.58333333333333,
+            "hunger": 50.0,
+            "stamina": 18.433333333333334,
+            "stress": 94.48333333333333,
+            "thirst": 50.0,
+            "water": 35.1
+          },
+          "near_miss_rate": 0.7652439024390244,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.0,
+            "dusk": 0.0,
+            "night": 0.345
+          },
+          "per_player_interrupt_rate": 0.12833333333333333,
+          "start_day": 41,
+          "window": 5,
+          "world_pause_rate": 0.345,
+          "zero_pause_games_percent": 0.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 2.357142857142857,
+            "median": 2.0,
+            "p10": 1.0,
+            "p90": 4.0
+          },
+          "deaths": 6,
+          "encounter_injuries": 26,
+          "encounter_outcome_counts": {
+            "close_call": 17,
+            "evaded": 28,
+            "hurt": 21,
+            "serious": 5
+          },
+          "encounters": 71,
+          "end_day": 60,
+          "games": 20,
+          "gate_trigger_rate": 0.4691588785046729,
+          "injuries": 183,
+          "injuries_per_encounter": 0.36619718309859156,
+          "mean_end_stats": {
+            "food": 37.75,
+            "health": 23.733333333333334,
+            "hunger": 50.0,
+            "stamina": 10.8,
+            "stress": 96.36666666666666,
+            "thirst": 50.0,
+            "water": 38.9
+          },
+          "near_miss_rate": 0.7171314741035857,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.0,
+            "dusk": 0.0,
+            "night": 0.28
+          },
+          "per_player_interrupt_rate": 0.11833333333333333,
+          "start_day": 51,
+          "window": 6,
+          "world_pause_rate": 0.28,
+          "zero_pause_games_percent": 15.0
+        }
+      ]
+    },
+    {
+      "bot": "idle",
+      "cap_impact_counts": {
+        "cap_hits": 0,
+        "encounters": 0,
+        "tactics_effective": 0
+      },
+      "death_causes": {
+        "combat/injury": 0,
+        "dehydration": 58,
+        "other": 0,
+        "starvation": 2
+      },
+      "deaths": 60,
+      "deaths_before_day_15": 0,
+      "encounter_chance_floor_counts": {
+        "at_minimum": 5,
+        "evaluations": 1734
+      },
+      "encounter_injuries": 52,
+      "encounter_outcome_counts": {
+        "close_call": 45,
+        "evaded": 44,
+        "hurt": 46,
+        "serious": 6
+      },
+      "encounters": 141,
+      "food_zero_player_days": 2760,
+      "games": 20,
+      "injuries_per_encounter": 0.36879432624113473,
+      "option_outcome_counts": {
+        "ambush": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "barricade": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "eat": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "fight": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "flee": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "hide": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "hold": {
+          "deaths": 0,
+          "encounters": 141,
+          "injuries": 52
+        },
+        "investigate": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        }
+      },
+      "option_usage_counts": {
+        "ambush": 0,
+        "barricade": 0,
+        "eat": 0,
+        "fight": 0,
+        "flee": 0,
+        "hide": 0,
+        "hold": 141,
+        "investigate": 0
+      },
+      "option_usage_shares": {
+        "ambush": 0.0,
+        "barricade": 0.0,
+        "eat": 0.0,
+        "fight": 0.0,
+        "flee": 0.0,
+        "hide": 0.0,
+        "hold": 1.0,
+        "investigate": 0.0
+      },
+      "options_over_60_percent": [
+        "hold"
+      ],
+      "options_under_3_percent": [
+        "investigate",
+        "hide",
+        "ambush",
+        "barricade",
+        "flee",
+        "fight",
+        "eat"
+      ],
+      "pause_rate_by_slot": {
+        "dawn": 0.0,
+        "day": 0.07,
+        "dusk": 0.0,
+        "night": 0.041666666666666664
+      },
+      "player_days": 3600,
+      "players": 3,
+      "resource_zero_player_days": 2760,
+      "target_days_1_20": {
+        "mean_days_between_world_pauses": 5.483870967741935,
+        "measured_days": 20,
+        "pause_days": 62,
+        "per_player_interrupt_rate": 0.058333333333333334,
+        "world_pause_rate": 0.155,
+        "zero_pause_games_percent": 5.0
+      },
+      "water_zero_player_days": 2760,
+      "windows": [
+        {
+          "days_between_world_pauses": {
+            "mean": 4.7894736842105265,
+            "median": 5,
+            "p10": 1.8,
+            "p90": 8.2
+          },
+          "deaths": 0,
+          "encounter_injuries": 5,
+          "encounter_outcome_counts": {
+            "close_call": 6,
+            "evaded": 9,
+            "hurt": 5,
+            "serious": 0
+          },
+          "encounters": 20,
+          "end_day": 10,
+          "games": 20,
+          "gate_trigger_rate": 0.30833333333333335,
+          "injuries": 5,
+          "injuries_per_encounter": 0.25,
+          "mean_end_stats": {
+            "food": 15.0,
+            "health": 100.0,
+            "hunger": 50.0,
+            "stamina": 99.83333333333334,
+            "stress": 5.3,
+            "thirst": 50.0,
+            "water": 15.0
+          },
+          "near_miss_rate": 0.9459459459459459,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.055,
+            "dusk": 0.0,
+            "night": 0.04
+          },
+          "per_player_interrupt_rate": 0.03333333333333333,
+          "start_day": 1,
+          "window": 1,
+          "world_pause_rate": 0.095,
+          "zero_pause_games_percent": 30.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 3.488372093023256,
+            "median": 3,
+            "p10": 1.0,
+            "p90": 7.0
+          },
+          "deaths": 0,
+          "encounter_injuries": 21,
+          "encounter_outcome_counts": {
+            "close_call": 14,
+            "evaded": 15,
+            "hurt": 19,
+            "serious": 2
+          },
+          "encounters": 50,
+          "end_day": 20,
+          "games": 20,
+          "gate_trigger_rate": 0.415,
+          "injuries": 21,
+          "injuries_per_encounter": 0.42,
+          "mean_end_stats": {
+            "food": 0.0,
+            "health": 99.05,
+            "hunger": 30.0,
+            "stamina": 98.91666666666666,
+            "stress": 1.1666666666666665,
+            "thirst": 30.0,
+            "water": 0.0
+          },
+          "near_miss_rate": 0.8995983935742972,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.16,
+            "dusk": 0.0,
+            "night": 0.06
+          },
+          "per_player_interrupt_rate": 0.08333333333333333,
+          "start_day": 11,
+          "window": 2,
+          "world_pause_rate": 0.215,
+          "zero_pause_games_percent": 5.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 3.272727272727273,
+            "median": 3.0,
+            "p10": 1.0,
+            "p90": 6.700000000000003
+          },
+          "deaths": 0,
+          "encounter_injuries": 17,
+          "encounter_outcome_counts": {
+            "close_call": 16,
+            "evaded": 15,
+            "hurt": 13,
+            "serious": 4
+          },
+          "encounters": 48,
+          "end_day": 30,
+          "games": 20,
+          "gate_trigger_rate": 0.44166666666666665,
+          "injuries": 17,
+          "injuries_per_encounter": 0.3541666666666667,
+          "mean_end_stats": {
+            "food": 0.0,
+            "health": 59.93333333333334,
+            "hunger": 0.0,
+            "stamina": 98.58333333333334,
+            "stress": 1.1,
+            "thirst": 0.0,
+            "water": 0.0
+          },
+          "near_miss_rate": 0.909433962264151,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.145,
+            "dusk": 0.0,
+            "night": 0.095
+          },
+          "per_player_interrupt_rate": 0.08,
+          "start_day": 21,
+          "window": 3,
+          "world_pause_rate": 0.22,
+          "zero_pause_games_percent": 15.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 2.909090909090909,
+            "median": 3.0,
+            "p10": 1.0,
+            "p90": 4.900000000000002
+          },
+          "deaths": 60,
+          "encounter_injuries": 9,
+          "encounter_outcome_counts": {
+            "close_call": 9,
+            "evaded": 5,
+            "hurt": 9,
+            "serious": 0
+          },
+          "encounters": 23,
+          "end_day": 40,
+          "games": 20,
+          "gate_trigger_rate": 0.43693107932379716,
+          "injuries": 9,
+          "injuries_per_encounter": 0.391304347826087,
+          "mean_end_stats": {
+            "food": 0.0,
+            "health": 0.0,
+            "hunger": 3.1,
+            "stamina": 99.08333333333334,
+            "stress": 4.65,
+            "thirst": 3.1,
+            "water": 0.0
+          },
+          "near_miss_rate": 0.9315476190476191,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.06,
+            "dusk": 0.0,
+            "night": 0.055
+          },
+          "per_player_interrupt_rate": 0.03833333333333333,
+          "start_day": 31,
+          "window": 4,
+          "world_pause_rate": 0.11,
+          "zero_pause_games_percent": 25.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": null,
+            "median": null,
+            "p10": null,
+            "p90": null
+          },
+          "deaths": 0,
+          "encounter_injuries": 0,
+          "encounter_outcome_counts": {
+            "close_call": 0,
+            "evaded": 0,
+            "hurt": 0,
+            "serious": 0
+          },
+          "encounters": 0,
+          "end_day": 50,
+          "games": 20,
+          "gate_trigger_rate": 0.0,
+          "injuries": 0,
+          "injuries_per_encounter": 0.0,
+          "mean_end_stats": {
+            "food": 0.0,
+            "health": 0.0,
+            "hunger": 13.1,
+            "stamina": 99.08333333333334,
+            "stress": 14.65,
+            "thirst": 13.1,
+            "water": 0.0
+          },
+          "near_miss_rate": 0.0,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.0,
+            "dusk": 0.0,
+            "night": 0.0
+          },
+          "per_player_interrupt_rate": 0.0,
+          "start_day": 41,
+          "window": 5,
+          "world_pause_rate": 0.0,
+          "zero_pause_games_percent": 100.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": null,
+            "median": null,
+            "p10": null,
+            "p90": null
+          },
+          "deaths": 0,
+          "encounter_injuries": 0,
+          "encounter_outcome_counts": {
+            "close_call": 0,
+            "evaded": 0,
+            "hurt": 0,
+            "serious": 0
+          },
+          "encounters": 0,
+          "end_day": 60,
+          "games": 20,
+          "gate_trigger_rate": 0.0,
+          "injuries": 0,
+          "injuries_per_encounter": 0.0,
+          "mean_end_stats": {
+            "food": 0.0,
+            "health": 0.0,
+            "hunger": 23.1,
+            "stamina": 99.08333333333334,
+            "stress": 24.65,
+            "thirst": 23.1,
+            "water": 0.0
+          },
+          "near_miss_rate": 0.0,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.0,
+            "dusk": 0.0,
+            "night": 0.0
+          },
+          "per_player_interrupt_rate": 0.0,
+          "start_day": 51,
+          "window": 6,
+          "world_pause_rate": 0.0,
+          "zero_pause_games_percent": 100.0
+        }
+      ]
+    },
+    {
+      "bot": "best_response",
+      "cap_impact_counts": {
+        "cap_hits": 0,
+        "encounters": 0,
+        "tactics_effective": 0
+      },
+      "death_causes": {
+        "combat/injury": 4,
+        "dehydration": 0,
+        "other": 0,
+        "starvation": 0
+      },
+      "deaths": 4,
+      "deaths_before_day_15": 0,
+      "encounter_chance_floor_counts": {
+        "at_minimum": 5,
+        "evaluations": 2630
+      },
+      "encounter_injuries": 90,
+      "encounter_outcome_counts": {
+        "close_call": 93,
+        "evaded": 86,
+        "hurt": 78,
+        "serious": 12
+      },
+      "encounters": 269,
+      "food_zero_player_days": 0,
+      "games": 20,
+      "injuries_per_encounter": 0.3345724907063197,
+      "option_outcome_counts": {
+        "ambush": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "barricade": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "eat": {
+          "deaths": 0,
+          "encounters": 6,
+          "injuries": 1
+        },
+        "fight": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        },
+        "flee": {
+          "deaths": 0,
+          "encounters": 51,
+          "injuries": 12
+        },
+        "hide": {
+          "deaths": 0,
+          "encounters": 63,
+          "injuries": 16
+        },
+        "hold": {
+          "deaths": 0,
+          "encounters": 149,
+          "injuries": 61
+        },
+        "investigate": {
+          "deaths": 0,
+          "encounters": 0,
+          "injuries": 0
+        }
+      },
+      "option_usage_counts": {
+        "ambush": 0,
+        "barricade": 0,
+        "eat": 6,
+        "fight": 0,
+        "flee": 51,
+        "hide": 63,
+        "hold": 149,
+        "investigate": 0
+      },
+      "option_usage_shares": {
+        "ambush": 0.0,
+        "barricade": 0.0,
+        "eat": 0.022304832713754646,
+        "fight": 0.0,
+        "flee": 0.1895910780669145,
+        "hide": 0.2342007434944238,
+        "hold": 0.5539033457249071,
+        "investigate": 0.0
+      },
+      "options_over_60_percent": [],
+      "options_under_3_percent": [
+        "investigate",
+        "ambush",
+        "barricade",
+        "fight",
+        "eat"
+      ],
+      "pause_rate_by_slot": {
+        "dawn": 0.0,
+        "day": 0.1,
+        "dusk": 0.0,
+        "night": 0.11083333333333334
+      },
+      "player_days": 3600,
+      "players": 3,
+      "resource_zero_player_days": 0,
+      "target_days_1_20": {
+        "mean_days_between_world_pauses": 5.732142857142857,
+        "measured_days": 20,
+        "pause_days": 56,
+        "per_player_interrupt_rate": 0.051666666666666666,
+        "world_pause_rate": 0.14,
+        "zero_pause_games_percent": 10.0
+      },
+      "water_zero_player_days": 0,
+      "windows": [
+        {
+          "days_between_world_pauses": {
+            "mean": 4.705882352941177,
+            "median": 5,
+            "p10": 1.6,
+            "p90": 9.0
+          },
+          "deaths": 0,
+          "encounter_injuries": 3,
+          "encounter_outcome_counts": {
+            "close_call": 9,
+            "evaded": 5,
+            "hurt": 3,
+            "serious": 0
+          },
+          "encounters": 17,
+          "end_day": 10,
+          "games": 20,
+          "gate_trigger_rate": 0.25833333333333336,
+          "injuries": 13,
+          "injuries_per_encounter": 0.17647058823529413,
+          "mean_end_stats": {
+            "food": 33.0,
+            "health": 98.61666666666666,
+            "hunger": 50.0,
+            "stamina": 94.15,
+            "stress": 23.833333333333336,
+            "thirst": 50.0,
+            "water": 33.0
+          },
+          "near_miss_rate": 0.9451612903225807,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.045,
+            "dusk": 0.0,
+            "night": 0.04
+          },
+          "per_player_interrupt_rate": 0.028333333333333332,
+          "start_day": 1,
+          "window": 1,
+          "world_pause_rate": 0.085,
+          "zero_pause_games_percent": 50.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 3.6153846153846154,
+            "median": 3,
+            "p10": 1.0,
+            "p90": 7.200000000000003
+          },
+          "deaths": 0,
+          "encounter_injuries": 11,
+          "encounter_outcome_counts": {
+            "close_call": 18,
+            "evaded": 16,
+            "hurt": 9,
+            "serious": 2
+          },
+          "encounters": 45,
+          "end_day": 20,
+          "games": 20,
+          "gate_trigger_rate": 0.36666666666666664,
+          "injuries": 50,
+          "injuries_per_encounter": 0.24444444444444444,
+          "mean_end_stats": {
+            "food": 26.9,
+            "health": 98.93333333333334,
+            "hunger": 50.0,
+            "stamina": 94.66666666666666,
+            "stress": 34.36666666666667,
+            "thirst": 50.0,
+            "water": 27.0
+          },
+          "near_miss_rate": 0.8977272727272727,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.125,
+            "dusk": 0.0,
+            "night": 0.075
+          },
+          "per_player_interrupt_rate": 0.075,
+          "start_day": 11,
+          "window": 2,
+          "world_pause_rate": 0.195,
+          "zero_pause_games_percent": 10.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 3.2954545454545454,
+            "median": 2.0,
+            "p10": 1.0,
+            "p90": 8.0
+          },
+          "deaths": 0,
+          "encounter_injuries": 15,
+          "encounter_outcome_counts": {
+            "close_call": 19,
+            "evaded": 13,
+            "hurt": 12,
+            "serious": 3
+          },
+          "encounters": 47,
+          "end_day": 30,
+          "games": 20,
+          "gate_trigger_rate": 0.4008333333333333,
+          "injuries": 107,
+          "injuries_per_encounter": 0.3191489361702128,
+          "mean_end_stats": {
+            "food": 38.75,
+            "health": 89.71666666666667,
+            "hunger": 50.0,
+            "stamina": 72.46666666666667,
+            "stress": 62.0,
+            "thirst": 50.0,
+            "water": 39.0
+          },
+          "near_miss_rate": 0.9022869022869023,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.105,
+            "dusk": 0.0,
+            "night": 0.13
+          },
+          "per_player_interrupt_rate": 0.07833333333333334,
+          "start_day": 21,
+          "window": 3,
+          "world_pause_rate": 0.22,
+          "zero_pause_games_percent": 5.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 3.022727272727273,
+            "median": 2.5,
+            "p10": 1.0,
+            "p90": 6.0
+          },
+          "deaths": 0,
+          "encounter_injuries": 20,
+          "encounter_outcome_counts": {
+            "close_call": 16,
+            "evaded": 13,
+            "hurt": 19,
+            "serious": 1
+          },
+          "encounters": 49,
+          "end_day": 40,
+          "games": 20,
+          "gate_trigger_rate": 0.38916666666666666,
+          "injuries": 106,
+          "injuries_per_encounter": 0.40816326530612246,
+          "mean_end_stats": {
+            "food": 38.7,
+            "health": 86.41666666666666,
+            "hunger": 50.0,
+            "stamina": 61.333333333333336,
+            "stress": 75.93333333333334,
+            "thirst": 50.0,
+            "water": 39.0
+          },
+          "near_miss_rate": 0.8950749464668094,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.09,
+            "dusk": 0.0,
+            "night": 0.15
+          },
+          "per_player_interrupt_rate": 0.08166666666666667,
+          "start_day": 31,
+          "window": 4,
+          "world_pause_rate": 0.22,
+          "zero_pause_games_percent": 20.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 2.5476190476190474,
+            "median": 2.0,
+            "p10": 1.0,
+            "p90": 5.0
+          },
+          "deaths": 0,
+          "encounter_injuries": 16,
+          "encounter_outcome_counts": {
+            "close_call": 12,
+            "evaded": 19,
+            "hurt": 13,
+            "serious": 3
+          },
+          "encounters": 47,
+          "end_day": 50,
+          "games": 20,
+          "gate_trigger_rate": 0.38666666666666666,
+          "injuries": 89,
+          "injuries_per_encounter": 0.3404255319148936,
+          "mean_end_stats": {
+            "food": 26.55,
+            "health": 96.8,
+            "hunger": 50.0,
+            "stamina": 80.26666666666667,
+            "stress": 74.6,
+            "thirst": 50.0,
+            "water": 27.0
+          },
+          "near_miss_rate": 0.8987068965517241,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.1,
+            "dusk": 0.0,
+            "night": 0.12
+          },
+          "per_player_interrupt_rate": 0.07833333333333334,
+          "start_day": 41,
+          "window": 5,
+          "world_pause_rate": 0.21,
+          "zero_pause_games_percent": 15.0
+        },
+        {
+          "days_between_world_pauses": {
+            "mean": 2.607843137254902,
+            "median": 2,
+            "p10": 1,
+            "p90": 5
+          },
+          "deaths": 4,
+          "encounter_injuries": 25,
+          "encounter_outcome_counts": {
+            "close_call": 19,
+            "evaded": 20,
+            "hurt": 22,
+            "serious": 3
+          },
+          "encounters": 64,
+          "end_day": 60,
+          "games": 20,
+          "gate_trigger_rate": 0.4020618556701031,
+          "injuries": 176,
+          "injuries_per_encounter": 0.390625,
+          "mean_end_stats": {
+            "food": 32.8,
+            "health": 83.51666666666667,
+            "hunger": 49.6,
+            "stamina": 62.666666666666664,
+            "stress": 85.33333333333334,
+            "thirst": 50.0,
+            "water": 33.7
+          },
+          "near_miss_rate": 0.8632478632478633,
+          "pause_rate_by_slot": {
+            "dawn": 0.0,
+            "day": 0.135,
+            "dusk": 0.0,
+            "night": 0.15
+          },
+          "per_player_interrupt_rate": 0.10666666666666667,
+          "start_day": 51,
+          "window": 6,
+          "world_pause_rate": 0.255,
+          "zero_pause_games_percent": 5.0
+        }
+      ]
+    }
+  ]
+}

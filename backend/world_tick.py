@@ -26,6 +26,7 @@ from economy import (
 )
 from encounter_resolution import (
     apply_pending_encounter,
+    get_ambient_plan_quality_factor,
     get_available_tactical_options,
     get_default_tactical_option_id,
     resolve_pending_encounter,
@@ -860,15 +861,23 @@ class WorldTick:
             if location_id is None:
                 continue
             status_before = len(player.get("statusEffects", []))
+            ambient_parameters: dict[str, Any] = {
+                "seed": self.seed,
+                "chainTemplate": library.ambient_night.chain_template,
+            }
+            plan_features = (
+                PlanFeatures.from_untrusted(policy.get("planFeatures"))
+                if isinstance(policy, dict)
+                else None
+            )
+            if plan_features is not None:
+                ambient_parameters["planFeatures"] = plan_features.to_dict()
             ambient_action = StructuredAction(
                 actionId=f"ambient-{actor_id}-{world.currentDay}-night",
                 actionType="ambient_noise",
                 actor=actor_id,
                 target=location_id,
-                parameters={
-                    "seed": self.seed,
-                    "chainTemplate": library.ambient_night.chain_template,
-                },
+                parameters=ambient_parameters,
                 timeCost=0,
             )
             result = engine.apply(
@@ -978,6 +987,9 @@ class WorldTick:
             seed = int(seed)
         except (TypeError, ValueError) as exc:
             raise ValueError("Encounter action seed must be an integer") from exc
+        plan_quality = float(result.planQuality)
+        if is_ambient:
+            plan_quality *= get_ambient_plan_quality_factor()
         return PendingEncounter(
             player_id=actor_id,
             action_id=action.actionId,
@@ -987,7 +999,7 @@ class WorldTick:
             day=day,
             time=time,
             seed=seed,
-            plan_quality=float(result.planQuality),
+            plan_quality=plan_quality,
             encounter_step=str(roll_log[encounter_index]["name"]),
             step_index=encounter_index,
             roll_log=roll_log,
@@ -1089,6 +1101,25 @@ class WorldTick:
         if not option_ids:
             return get_default_tactical_option_id()
         if self.tactical_option_policy == "best_response":
+            from tactical_bot_scoring import tactical_option_score_adjustment
+
+            player_stats = next(
+                (
+                    player
+                    for player in world.players
+                    if player.get("id") == item.player_id
+                ),
+                {},
+            )
+            location_id = player_stats.get("location")
+            location_stats = next(
+                (
+                    location
+                    for location in world.locations
+                    if location.get("id") == location_id
+                ),
+                {},
+            )
             scored_options = []
             tactical_options = {
                 option.id: option
@@ -1125,6 +1156,12 @@ class WorldTick:
                         )
                     )
                     expected_severity += expected_stress_cost * 0.001
+                    expected_severity += tactical_option_score_adjustment(
+                        option_definition,
+                        probabilities,
+                        player_stats=player_stats,
+                        location_stats=location_stats,
+                    )
                 costs = option["costs"]
                 scored_options.append((
                     expected_severity,

@@ -1,7 +1,13 @@
 import copy
+from types import SimpleNamespace
 
 import pytest
 
+from encounter_resolution import (
+    apply_pending_encounter,
+    preview_tactical_options,
+    resolve_pending_encounter,
+)
 from simulation_engine import SimulationEngine, StructuredAction
 from game_data import TACTICAL_ACTION_TYPES
 from probability_config import TIME_SLOTS
@@ -31,6 +37,16 @@ TACTICAL_POLICY_CASES = [
     ({"actionType": "population_policy", "focus": "recruit survivors"}, "recruit"),
     ({"actionType": "personal_development", "focus": "rest and recover"}, "rest"),
 ]
+
+_AMBIENT_QUALITY_ONE_PLAN = {
+    "targetLocationIds": ["street"],
+    "peopleMentioned": [],
+    "itemsPlanned": ["rope", "knife", "flashlight", "water"],
+    "timing": "day",
+    "approach": "stealth",
+    "countermeasures": ["quiet route", "signal"],
+    "hasFallback": True,
+}
 
 
 @pytest.mark.parametrize("policy, expected_action_type", TACTICAL_POLICY_CASES)
@@ -1046,6 +1062,153 @@ def test_ambient_night_chain_runs_only_for_outdoors_players():
     assert ambient_records[0]["playerId"] == "outdoors"
     assert ambient_records[0]["slot"] == "night"
     assert ambient_records[0]["slotTime"] == "22:00"
+
+
+@pytest.mark.parametrize(
+    ("plan_features", "plan_quality", "expected_quality"),
+    [
+        (_AMBIENT_QUALITY_ONE_PLAN, 1.0, 0.7),
+        (_AMBIENT_QUALITY_ONE_PLAN, -0.5, -0.35),
+        (None, 0.0, 0.0),
+    ],
+)
+def test_ambient_encounter_inherits_scaled_active_plan_quality(
+    monkeypatch,
+    plan_features,
+    plan_quality,
+    expected_quality,
+):
+    player = {
+        "id": "player_1",
+        "location": "street",
+        "health": 100,
+        "stamina": 100,
+        "stress": 0,
+        "inventory": ["rope", "knife", "flashlight", "water"],
+        "entities": {"companions": []},
+    }
+    if plan_features is not None:
+        player["currentPolicy"] = {
+            "actionType": "resource_policy",
+            "focus": "search for supplies",
+            "planFeatures": plan_features,
+        }
+    world_state = WorldState.from_dict({
+        "currentDay": 1,
+        "currentTime": "22:00",
+        "players": [player],
+        "locations": [{
+            "id": "street",
+            "name": "Street",
+            "type": "street",
+            "discovered": True,
+            "dangerLevel": 0,
+            "noise": 0,
+        }],
+        "resources": {"food": 0, "water": 0},
+    })
+    captured = {}
+    original_apply = SimulationEngine.apply
+
+    def fake_apply(_engine, _world, action, *, rules, _copy_state):
+        captured["action"] = action
+        captured["rules"] = rules
+        actual_result = original_apply(
+            _engine,
+            _world,
+            action,
+            rules=rules,
+            _copy_state=True,
+        )
+        captured["derived_plan_quality"] = actual_result.planQuality
+        return SimpleNamespace(
+            actionId=action.actionId,
+            actionType=action.actionType,
+            encounterOccurred=True,
+            rollLog=[{
+                "kind": "encounter",
+                "name": "ambient_encounter",
+                "triggered": True,
+            }],
+            planQuality=plan_quality,
+            outcomeTier="success",
+        )
+
+    monkeypatch.setattr(SimulationEngine, "apply", fake_apply)
+    tick = WorldTick(seed=13)
+    monkeypatch.setattr(tick, "_record_slot_result", lambda *args, **kwargs: {})
+
+    _, records, pending = tick._process_policy_slot(world_state, "night", None)
+
+    assert len(records) == 1
+    assert len(pending) == 1
+    assert captured["rules"] == "current"
+    parameters = captured["action"].parameters
+    if plan_features is None:
+        assert "planFeatures" not in parameters
+        assert captured["derived_plan_quality"] == 0.0
+    else:
+        assert parameters["planFeatures"] == plan_features
+        assert captured["derived_plan_quality"] == 1.0
+    assert pending[0].is_ambient is True
+    assert pending[0].plan_quality == expected_quality
+
+    pending_data = pending[0].to_dict()
+    state = world_state.to_dict()
+    hold_outcome, reason = resolve_pending_encounter(
+        pending_data,
+        state,
+        chosen_option="hold",
+    )
+    assert reason is None
+    assert hold_outcome is not None
+    plan_modifiers = [
+        modifier
+        for modifier in hold_outcome.modifiers
+        if modifier["source"] == "plan_quality"
+    ]
+    if expected_quality == 0.0:
+        assert plan_modifiers == []
+        assert hold_outcome.probabilities["hurt"] == 0.23
+        return
+
+    assert len(plan_modifiers) == 1
+    assert plan_modifiers[0]["delta"] == pytest.approx(-0.06 * expected_quality)
+    repeated_outcome, repeated_reason = resolve_pending_encounter(
+        pending_data,
+        state,
+        chosen_option="hold",
+    )
+    assert repeated_reason is None
+    assert repeated_outcome == hold_outcome
+
+    if expected_quality > 0.0:
+        previews = preview_tactical_options(pending_data, state)
+        investigate_preview = next(item for item in previews if item["id"] == "investigate")
+        assert investigate_preview["effect"] == "helps"
+        investigate_outcome, reason = resolve_pending_encounter(
+            pending_data,
+            state,
+            chosen_option="investigate",
+        )
+        assert reason is None
+        assert investigate_outcome is not None
+        investigate_delta = sum(
+            modifier["delta"]
+            for modifier in investigate_outcome.modifiers
+            if modifier["source"] == "tactic:investigate"
+        )
+        assert investigate_delta == pytest.approx(-0.015 - 0.03 * expected_quality)
+        applied, reason = apply_pending_encounter(
+            state,
+            "player_1",
+            investigate_outcome,
+        )
+        assert reason is None
+        assert applied["players"][0]["stamina"] == (
+            100 + investigate_outcome.player_changes.get("stamina", 0) - 2
+        )
+        assert applied["locations"][0]["noise"] == 1
 
 
 def test_policy_day_runs_daily_upkeep_once_at_rollover(monkeypatch):

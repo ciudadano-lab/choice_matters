@@ -41,6 +41,7 @@ class TacticalModifier(StrictModel):
     condition: Literal["lte", "gte"] | None = None
     threshold: float | None = None
     delta: float | None = None
+    intent: Literal["helps", "hurts"] | None = None
     explanation: str
     preview_reason: str | None = None
 
@@ -79,6 +80,21 @@ class TacticalModifier(StrictModel):
             raise ValueError("per-unit modifiers require input and per_unit")
         elif self.input is None and self.delta is None:
             raise ValueError("modifiers require delta or input and per_unit")
+        if self.intent is not None:
+            if self.condition is not None:
+                signed_value = self.delta
+            elif self.input is not None:
+                signed_value = self.per_unit
+            else:
+                signed_value = self.delta
+            if signed_value is None or signed_value == 0:
+                raise ValueError("modifier intent requires a non-zero delta or per_unit")
+            expected_intent = "hurts" if signed_value > 0 else "helps"
+            if self.intent != expected_intent:
+                raise ValueError(
+                    f"modifier {self.id!r} has intent {self.intent!r}, "
+                    f"but its sign means {expected_intent!r}"
+                )
         return self
 
 

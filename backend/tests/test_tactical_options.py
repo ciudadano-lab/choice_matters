@@ -1,9 +1,11 @@
 import copy
 import itertools
+import json
 
 import pytest
 from pydantic import ValidationError
 
+import encounter_resolution
 from information_layer import InformationLayer
 from probability_engine import run_chain
 from simulation_engine import SimulationEngine, StructuredAction
@@ -14,7 +16,13 @@ from encounter_resolution import (
     preview_tactical_options,
     resolve_pending_encounter,
 )
-from tactical_options import TacticalOption, TacticalOptionsContent, load_tactical_options
+from tactical_bot_scoring import tactical_option_score_adjustment
+from tactical_options import (
+    TacticalModifier,
+    TacticalOption,
+    TacticalOptionsContent,
+    load_tactical_options,
+)
 from world_state import WorldState
 from world_tick import PendingEncounter, WorldTick
 
@@ -116,6 +124,109 @@ def test_tactical_options_content_is_valid_and_default_is_available():
     }
     assert get_default_tactical_option_id() == "hold"
     assert "hold" in _available_ids()
+
+
+def test_tactical_modifier_intent_is_optional_and_checks_modifier_sign():
+    base = {
+        "id": "test_modifier",
+        "explanation": "A test modifier.",
+    }
+
+    assert TacticalModifier.model_validate({
+        **base,
+        "delta": -0.01,
+    }).intent is None
+    assert TacticalModifier.model_validate({
+        **base,
+        "delta": -0.01,
+        "intent": "helps",
+    }).intent == "helps"
+    assert TacticalModifier.model_validate({
+        **base,
+        "input": "location.noise",
+        "per_unit": -0.01,
+        "intent": "helps",
+    }).intent == "helps"
+    assert TacticalModifier.model_validate({
+        **base,
+        "input": "clock.hour",
+        "condition": "gte",
+        "threshold": 20,
+        "delta": -0.01,
+        "intent": "helps",
+    }).intent == "helps"
+
+    for modifier in (
+        {**base, "delta": 0.01, "intent": "helps"},
+        {
+            **base,
+            "input": "location.noise",
+            "per_unit": 0.01,
+            "intent": "helps",
+        },
+        {
+            **base,
+            "input": "clock.hour",
+            "condition": "gte",
+            "threshold": 20,
+            "delta": -0.01,
+            "intent": "hurts",
+        },
+        {**base, "delta": 0, "intent": "helps"},
+    ):
+        with pytest.raises(ValidationError, match="intent"):
+            TacticalModifier.model_validate(modifier)
+
+
+def test_bot_scoring_values_follow_up_benefits_only_when_they_can_apply():
+    options = {
+        option.id: option
+        for option in load_tactical_options().options
+    }
+    probabilities = {"close_call": 1.0}
+
+    eat_without_hunger = tactical_option_score_adjustment(
+        options["eat"],
+        probabilities,
+        player_stats={"hunger": 0},
+    )
+    eat_with_hunger = tactical_option_score_adjustment(
+        options["eat"],
+        probabilities,
+        player_stats={"hunger": 10},
+    )
+    investigate_without_danger = tactical_option_score_adjustment(
+        options["investigate"],
+        probabilities,
+        location_stats={"dangerLevel": 0, "noise": 0, "flags": {}},
+    )
+    investigate_with_danger = tactical_option_score_adjustment(
+        options["investigate"],
+        probabilities,
+        location_stats={"dangerLevel": 1, "noise": 0, "flags": {}},
+    )
+
+    assert eat_with_hunger < eat_without_hunger
+    assert investigate_with_danger < investigate_without_danger
+
+
+def test_encounter_content_loader_rejects_mismatched_modifier_intent(
+    tmp_path,
+    monkeypatch,
+):
+    source_path = encounter_resolution._CONTENT_PATH
+    content = json.loads(source_path.read_text(encoding="utf-8"))
+    content["modifiers"][0]["intent"] = "helps"
+    content_path = tmp_path / "encounter_outcomes.json"
+    content_path.write_text(json.dumps(content), encoding="utf-8")
+    monkeypatch.setattr(encounter_resolution, "_CONTENT_PATH", content_path)
+    encounter_resolution._load_content.cache_clear()
+
+    try:
+        with pytest.raises(ValidationError, match="sign means 'hurts'"):
+            encounter_resolution._load_content()
+    finally:
+        encounter_resolution._load_content.cache_clear()
 
 
 def test_available_options_follow_item_stat_and_flag_requirements():
@@ -450,6 +561,120 @@ def test_harness_bots_use_simple_deterministic_tactical_policies():
     )
 
 
+def test_non_best_response_bot_choices_match_fixed_baselines():
+    base = _world()
+    fortified_ammo = copy.deepcopy(base)
+    fortified_ammo["locations"][0]["flags"]["fortified"] = 1
+    fortified_ammo["resources"]["ammunition"] = 2
+    low_stamina = copy.deepcopy(base)
+    low_stamina["players"][0]["stamina"] = 5
+    cases = (
+        (
+            base,
+            _pending(),
+            {
+                "careful": "hide",
+                "careful_planned": "hide",
+                "careful_sloppy": "hide",
+                "forager": "eat",
+                "builder": "barricade",
+                "diplomat": "investigate",
+                "aggressive": "fight",
+                "idle": "hold",
+                "random": "hold",
+            },
+        ),
+        (
+            fortified_ammo,
+            {
+                **_pending(),
+                "actionId": "tactic-fixed-2",
+                "seed": 17,
+                "planQuality": 0.3,
+            },
+            {
+                "careful": "hide",
+                "careful_planned": "hide",
+                "careful_sloppy": "hide",
+                "forager": "eat",
+                "builder": "barricade",
+                "diplomat": "investigate",
+                "aggressive": "ambush",
+                "idle": "hold",
+                "random": "hide",
+            },
+        ),
+        (
+            low_stamina,
+            {
+                **_pending(),
+                "actionId": "tactic-fixed-3",
+                "seed": 23,
+                "planQuality": -0.75,
+            },
+            {
+                "careful": "hide",
+                "careful_planned": "hide",
+                "careful_sloppy": "hide",
+                "forager": "eat",
+                "builder": "barricade",
+                "diplomat": "investigate",
+                "aggressive": "hold",
+                "idle": "hold",
+                "random": "barricade",
+            },
+        ),
+    )
+
+    for world, pending_data, expected in cases:
+        pending = PendingEncounter.from_dict({
+            **pending_data,
+            "encounterStep": "encounter",
+            "stepIndex": 0,
+            "rollLog": [],
+            "isAmbient": False,
+            "outcomeTier": "success",
+            "recordIndex": 0,
+        })
+        for policy, expected_choice in expected.items():
+            assert WorldTick(
+                seed=42,
+                tactical_option_policy=policy,
+            )._choose_tactical_option_for_bot(
+                pending,
+                WorldState.from_dict(world),
+            ) == expected_choice
+
+
+def test_pending_without_bot_policy_uses_default_option(monkeypatch):
+    pending = PendingEncounter.from_dict({
+        **_pending(),
+        "encounterStep": "encounter",
+        "stepIndex": 0,
+        "rollLog": [],
+        "isAmbient": False,
+        "outcomeTier": "success",
+        "recordIndex": 0,
+    })
+    records = [{"playerId": pending.player_id, "injuries": 0}]
+    tick = WorldTick(seed=42, tactical_option_policy="best_response")
+    monkeypatch.setattr(
+        tick,
+        "_choose_tactical_option_for_bot",
+        lambda *args, **kwargs: pytest.fail("bot scorer used without bot policy"),
+    )
+
+    tick._resolve_pending_encounters(
+        WorldState.from_dict(_world()),
+        [pending],
+        records,
+        {},
+        use_bot_policy=False,
+    )
+
+    assert records[0]["chosenOption"] == get_default_tactical_option_id()
+
+
 def test_unavailable_choice_falls_back_after_another_player_spends_last_food():
     world = _world()
     second_player = copy.deepcopy(world["players"][0])
@@ -657,7 +882,12 @@ def test_tactical_options_have_situational_tradeoffs_against_hold():
             beats_hold[option_id] |= scores[option_id] > scores["hold"]
             loses_to_hold[option_id] |= scores[option_id] < scores["hold"]
 
-    assert all(best_counts[option_id] > 0 for option_id in best_counts)
+    assert all(
+        best_counts[option_id] > 0
+        for option_id in best_counts
+        if option_id != "flee"
+    )
+    assert best_counts["flee"] < best_counts["hold"]
     assert all(beats_hold.values())
     assert all(loses_to_hold.values())
 

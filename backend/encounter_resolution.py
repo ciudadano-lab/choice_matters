@@ -79,7 +79,23 @@ def _load_content() -> dict[str, Any]:
         raise ValueError(f"{_CONTENT_PATH}: base probabilities must be finite and non-negative")
     if not math.isclose(sum(probabilities.values()), 1.0, abs_tol=1e-9):
         raise ValueError(f"{_CONTENT_PATH}: base probabilities must sum to 1")
+    ambient_plan_quality_factor = content["ambient_plan_quality_factor"]
+    if (
+        isinstance(ambient_plan_quality_factor, bool)
+        or not isinstance(ambient_plan_quality_factor, (int, float))
+        or not math.isfinite(float(ambient_plan_quality_factor))
+        or not 0.0 <= ambient_plan_quality_factor <= 1.0
+    ):
+        raise ValueError(
+            f"{_CONTENT_PATH}: ambient_plan_quality_factor must be finite and between 0 and 1"
+        )
+    for modifier in content["modifiers"]:
+        TacticalModifier.model_validate(modifier)
     return content
+
+
+def get_ambient_plan_quality_factor() -> float:
+    return float(_load_content()["ambient_plan_quality_factor"])
 
 
 def _state_dict(state: Any) -> dict[str, Any]:

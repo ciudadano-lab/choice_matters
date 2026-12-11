@@ -150,6 +150,49 @@ def test_tiny_play_report_json_is_byte_deterministic(tmp_path):
     assert (first / "report.json").read_bytes() == (second / "report.json").read_bytes()
 
 
+def test_rotate_timing_is_opt_in_and_covers_all_slots():
+    kwargs = {
+        "games": 4,
+        "days": 1,
+        "players": [1],
+        "bots": ["careful"],
+        "replan": 7,
+        "workers": 1,
+        "lite": True,
+    }
+    default_report, default_rows = run_play(**kwargs)
+    false_report, false_rows = run_play(**kwargs, rotate_timing=False)
+    assert default_report == false_report
+    assert default_rows == false_rows
+    assert "rotate_timing" not in default_report["configuration"]
+
+    rotated_report, rotated_rows = run_play(**kwargs, rotate_timing=True)
+    assert rotated_report["configuration"]["rotate_timing"] is True
+    assert {
+        row["seed"]: row["slot_name"]
+        for row in rotated_rows
+    } == {
+        1: "dawn",
+        2: "day",
+        3: "dusk",
+        4: "night",
+    }
+
+
+def test_rotate_timing_flag_defaults_off_in_play_cli(tmp_path):
+    parser = _build_parser()
+    default_args = parser.parse_args(["play", "--out", str(tmp_path / "default")])
+    rotated_args = parser.parse_args([
+        "play",
+        "--rotate-timing",
+        "--out",
+        str(tmp_path / "rotated"),
+    ])
+
+    assert default_args.rotate_timing is False
+    assert rotated_args.rotate_timing is True
+
+
 def test_play_saves_each_completed_game_and_accepts_time_limit(tmp_path):
     completed = []
     report, _ = run_play(
@@ -216,6 +259,44 @@ def test_play_time_limit_reports_only_finished_games(tmp_path, monkeypatch):
     assert report["configuration"]["time_limit_reached"] is True
     assert (tmp_path / "games" / "careful_k1_seed1.json").exists()
     assert not (tmp_path / "games" / "careful_k1_seed2.json").exists()
+
+
+def test_play_time_limit_schedules_variants_round_robin_and_marks_empty_groups(
+    monkeypatch,
+    capsys,
+):
+    real_run_game = _run_game
+    clock = [0.0]
+
+    def run_then_advance_clock(payload):
+        result = real_run_game(payload)
+        clock[0] += 10.0
+        return result
+
+    monkeypatch.setattr(harness_module, "_run_game", run_then_advance_clock)
+    monkeypatch.setattr(harness_module.time, "perf_counter", lambda: clock[0])
+
+    report, _ = run_play(
+        games=2,
+        days=1,
+        players=[1],
+        bots=list(BOT_NAMES),
+        replan=1,
+        workers=1,
+        lite=True,
+        time_limit_minutes=0.5,
+    )
+
+    completed_counts = [group["games"] for group in report["groups"]]
+    assert max(completed_counts) - min(completed_counts) <= 1
+    assert sum(completed_counts) == 3
+
+    _print_play_report(report, elapsed=30.0, game_count=20)
+    output = capsys.readouterr().out
+    assert "3 completed games in 30.000s" in output
+    assert "no data K=1: no completed games" in output
+    assert "best_response 1     0" in output
+    assert "best_response K=1: 0.000" not in output
 
 
 def test_world_pause_rate_bounds_player_interrupt_rate():

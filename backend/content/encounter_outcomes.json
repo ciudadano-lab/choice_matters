@@ -6,6 +6,7 @@
     "serious": 0.05
   },
   "modifier_cap": 0.12,
+  "ambient_plan_quality_factor": 0.7,
   "modifiers": [
     {
       "id": "low_health",
@@ -13,6 +14,7 @@
       "condition": "lte",
       "threshold": 40,
       "delta": 0.02,
+      "intent": "hurts",
       "explanation": "Low health makes the encounter harder to endure."
     },
     {
@@ -21,6 +23,7 @@
       "condition": "lte",
       "threshold": 30,
       "delta": 0.01,
+      "intent": "hurts",
       "explanation": "Low stamina leaves less room to escape harm."
     },
     {
@@ -29,18 +32,21 @@
       "condition": "gte",
       "threshold": 70,
       "delta": 0.01,
+      "intent": "hurts",
       "explanation": "High stress makes it harder to react safely."
     },
     {
       "id": "plan_quality",
       "input": "plan_quality",
       "per_unit": -0.06,
+      "intent": "helps",
       "explanation": "A stronger plan helps limit the encounter's consequences."
     },
     {
       "id": "companions",
       "input": "player.companion_count",
       "per_unit": -0.02,
+      "intent": "helps",
       "max_units": 3,
       "explanation": "Companions help cover one another during the encounter."
     },
@@ -48,6 +54,7 @@
       "id": "location_danger",
       "input": "location.dangerLevel",
       "per_unit": 0.01,
+      "intent": "hurts",
       "max_units": 5,
       "explanation": "Dangerous locations make encounters more hazardous."
     },
@@ -55,6 +62,7 @@
       "id": "location_noise",
       "input": "location.noise",
       "per_unit": 0.01,
+      "intent": "hurts",
       "max_units": 5,
       "explanation": "Recent noise makes encounters more hazardous."
     }

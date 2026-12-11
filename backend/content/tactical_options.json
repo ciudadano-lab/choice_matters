@@ -26,7 +26,8 @@
       "modifiers": [
         {
           "id": "careful_observation",
-          "delta": -0.01,
+          "delta": -0.015,
+          "intent": "helps",
           "explanation": "A quick assessment helps avoid the worst of the encounter.",
           "preview_reason": "a quick assessment helps"
         },
@@ -34,13 +35,15 @@
           "id": "observation_plan_quality",
           "input": "plan_quality",
           "per_unit": -0.03,
+          "intent": "helps",
           "explanation": "A stronger plan makes careful observation more useful.",
           "preview_reason": "your plan is well prepared"
         },
         {
           "id": "observation_location_danger",
           "input": "location.dangerLevel",
-          "per_unit": 0.012,
+          "per_unit": 0.004,
+          "intent": "hurts",
           "max_units": 5,
           "explanation": "Observing in dangerous places leaves less room to react.",
           "preview_reason": "the area is dangerous"
@@ -48,7 +51,8 @@
         {
           "id": "observation_location_noise",
           "input": "location.noise",
-          "per_unit": 0.012,
+          "per_unit": 0.004,
+          "intent": "hurts",
           "max_units": 5,
           "explanation": "Noise makes it harder to gather useful details.",
           "preview_reason": "the area is noisy"
@@ -61,6 +65,17 @@
             {
               "type": "discover_information",
               "information": "A nearby detail may help explain the encounter."
+            }
+          ]
+        },
+        {
+          "on_outcome": ["evaded", "close_call"],
+          "effects": [
+            {
+              "type": "change_location_stat",
+              "target": "location",
+              "stat": "dangerLevel",
+              "amount": -1
             }
           ]
         }
@@ -86,14 +101,16 @@
       "modifiers": [
         {
           "id": "stay_hidden",
-          "delta": 0.01,
+          "delta": -0.01,
+          "intent": "helps",
           "explanation": "Staying out of sight makes a safer outcome more likely.",
           "preview_reason": "keeping out of sight"
         },
         {
           "id": "hide_location_noise",
           "input": "location.noise",
-          "per_unit": 0.03,
+          "per_unit": 0.01,
+          "intent": "hurts",
           "max_units": 5,
           "explanation": "It is harder to stay concealed in a noisy location.",
           "preview_reason": "the area is noisy"
@@ -104,6 +121,7 @@
           "condition": "gte",
           "threshold": 20,
           "delta": -0.02,
+          "intent": "helps",
           "explanation": "Darkness makes hiding more effective.",
           "preview_reason": "it is dark"
         },
@@ -113,6 +131,7 @@
           "condition": "lte",
           "threshold": 7,
           "delta": -0.02,
+          "intent": "helps",
           "explanation": "Darkness makes hiding more effective.",
           "preview_reason": "it is dark"
         }
@@ -157,7 +176,8 @@
       "modifiers": [
         {
           "id": "ambush",
-          "delta": 0.02,
+          "delta": -0.01,
+          "intent": "helps",
           "explanation": "A prepared first move helps limit the danger.",
           "preview_reason": "an ambush has an upfront risk"
         },
@@ -165,6 +185,7 @@
           "id": "ambush_plan_quality",
           "input": "plan_quality",
           "per_unit": -0.1,
+          "intent": "helps",
           "explanation": "A well-prepared ambush is more likely to succeed.",
           "preview_reason": "your plan is well prepared"
         },
@@ -172,6 +193,7 @@
           "id": "ambush_noise",
           "input": "location.noise",
           "per_unit": 0.01,
+          "intent": "hurts",
           "max_units": 5,
           "explanation": "Noise can give away an ambush.",
           "preview_reason": "the area is noisy"
@@ -182,6 +204,7 @@
           "condition": "lte",
           "threshold": 40,
           "delta": 0.04,
+          "intent": "hurts",
           "explanation": "A weakened ambusher is more likely to be hurt.",
           "preview_reason": "your health is low"
         }
@@ -240,14 +263,16 @@
       "modifiers": [
         {
           "id": "take_cover",
-          "delta": 0.02,
-          "explanation": "Temporary cover reduces the chance of a serious injury.",
+          "delta": -0.01,
+          "intent": "helps",
+          "explanation": "Temporary cover reduces the chance of being hurt.",
           "preview_reason": "building cover takes time"
         },
         {
           "id": "barricade_companions",
           "input": "player.companion_count",
           "per_unit": -0.015,
+          "intent": "helps",
           "max_units": 3,
           "explanation": "Companions make it easier to build and use cover.",
           "preview_reason": "companions can help build cover"
@@ -255,7 +280,8 @@
         {
           "id": "barricade_danger",
           "input": "location.dangerLevel",
-          "per_unit": -0.003,
+          "per_unit": -0.01,
+          "intent": "helps",
           "max_units": 5,
           "explanation": "Cover is most useful where danger is high.",
           "preview_reason": "the area is dangerous"
@@ -296,7 +322,8 @@
       "modifiers": [
         {
           "id": "escape",
-          "delta": 0.025,
+          "delta": -0.005,
+          "intent": "helps",
           "explanation": "Moving quickly helps avoid the worst consequences.",
           "preview_reason": "a quick escape is risky"
         },
@@ -305,7 +332,8 @@
           "input": "location.dangerLevel",
           "condition": "gte",
           "threshold": 4,
-          "delta": -0.05,
+          "delta": -0.04,
+          "intent": "helps",
           "explanation": "A rapid escape is worthwhile only in extreme danger.",
           "preview_reason": "the area is extremely dangerous"
         },
@@ -313,6 +341,7 @@
           "id": "escape_location_noise",
           "input": "location.noise",
           "per_unit": 0.005,
+          "intent": "hurts",
           "max_units": 5,
           "explanation": "Noise makes a hurried escape more hazardous.",
           "preview_reason": "the area is noisy"
@@ -322,7 +351,8 @@
           "input": "location.noise",
           "condition": "gte",
           "threshold": 3,
-          "delta": -0.09,
+          "delta": -0.05,
+          "intent": "helps",
           "explanation": "Heavy background noise can mask a quick escape.",
           "preview_reason": "background noise can cover your movement"
         }
@@ -373,6 +403,7 @@
         {
           "id": "direct_fight",
           "delta": 0.02,
+          "intent": "hurts",
           "explanation": "A direct confrontation increases the chance of being hurt.",
           "preview_reason": "a direct fight is risky"
         },
@@ -380,13 +411,15 @@
           "id": "fight_plan_quality",
           "input": "plan_quality",
           "per_unit": -0.025,
+          "intent": "helps",
           "explanation": "A stronger plan makes a direct fight safer.",
           "preview_reason": "your plan is well prepared"
         },
         {
           "id": "fight_companions",
           "input": "player.companion_count",
-          "per_unit": -0.015,
+          "per_unit": -0.02,
+          "intent": "helps",
           "max_units": 3,
           "explanation": "Companions can support one another in a fight.",
           "preview_reason": "companions can support you"
@@ -397,6 +430,7 @@
           "condition": "lte",
           "threshold": 40,
           "delta": 0.04,
+          "intent": "hurts",
           "explanation": "Low health makes a direct fight more dangerous.",
           "preview_reason": "your health is low"
         },
@@ -405,7 +439,8 @@
           "input": "player.health",
           "condition": "gte",
           "threshold": 80,
-          "delta": -0.015,
+          "delta": -0.03,
+          "intent": "helps",
           "explanation": "Good health helps withstand a direct fight.",
           "preview_reason": "your health is good"
         }
@@ -457,7 +492,8 @@
       "modifiers": [
         {
           "id": "steady_breath",
-          "delta": 0.015,
+          "delta": -0.01,
+          "intent": "helps",
           "explanation": "Eating helps maintain composure under pressure.",
           "preview_reason": "using food during an encounter"
         },
@@ -467,6 +503,7 @@
           "condition": "gte",
           "threshold": 70,
           "delta": -0.035,
+          "intent": "helps",
           "explanation": "Food is more useful when hunger is high.",
           "preview_reason": "you are very hungry"
         },
@@ -476,6 +513,7 @@
           "condition": "lte",
           "threshold": 30,
           "delta": 0.015,
+          "intent": "hurts",
           "explanation": "Using scarce food is less worthwhile when hunger is low.",
           "preview_reason": "you are not very hungry"
         },
@@ -485,6 +523,7 @@
           "condition": "lte",
           "threshold": 40,
           "delta": -0.04,
+          "intent": "helps",
           "explanation": "Food can help a weakened survivor stay steady.",
           "preview_reason": "your health is low"
         },
@@ -494,6 +533,7 @@
           "condition": "gte",
           "threshold": 80,
           "delta": 0.025,
+          "intent": "hurts",
           "explanation": "Food is less urgent when health is good.",
           "preview_reason": "your health is good"
         }

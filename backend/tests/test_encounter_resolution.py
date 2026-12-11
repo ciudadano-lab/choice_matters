@@ -1,5 +1,7 @@
+import json
 from types import SimpleNamespace
 
+import encounter_resolution
 from encounter_resolution import apply_encounter_outcome, resolve_encounter
 from narrator import narrate_simulation_result
 from probability_engine import roll_value
@@ -111,6 +113,22 @@ def test_plan_quality_shifts_a_fixed_encounter_toward_a_safer_outcome():
     assert planned.probabilities["hurt"] + planned.probabilities["serious"] < (
         unprepared.probabilities["hurt"] + unprepared.probabilities["serious"]
     )
+
+
+def test_ambient_plan_quality_factor_is_read_from_content(tmp_path, monkeypatch):
+    content = json.loads(
+        encounter_resolution._CONTENT_PATH.read_text(encoding="utf-8")
+    )
+    content["ambient_plan_quality_factor"] = 0.45
+    content_path = tmp_path / "encounter_outcomes.json"
+    content_path.write_text(json.dumps(content), encoding="utf-8")
+    monkeypatch.setattr(encounter_resolution, "_CONTENT_PATH", content_path)
+    encounter_resolution._load_content.cache_clear()
+
+    try:
+        assert encounter_resolution.get_ambient_plan_quality_factor() == 0.45
+    finally:
+        encounter_resolution._load_content.cache_clear()
 
 
 def test_modifier_total_is_capped_and_reported():
