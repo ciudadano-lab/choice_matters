@@ -19,6 +19,7 @@ from animals_system import (
 from calendar_data import calendar_for_day
 from calendar_data import update_calendar_fields
 from cohort_system import initialize_settlement_cohorts
+from territory_system import initialize_settlement_radii
 from character_system import get_settlement_leader
 from economy import apply_action_yield, cap_resource_stores, get_health_recovery_config
 from crops_content import load_crops_content
@@ -2198,6 +2199,7 @@ class SimulationEngine:
                 settlement_record,
                 cohorts,
             )
+            initialize_settlement_radii(settlement_record)
             if settlement_record.get("founderId") == action.actor:
                 player = self._get_player(state, action.actor)
                 if player is not None:
@@ -2324,6 +2326,7 @@ class SimulationEngine:
         if not isinstance(cohorts, list):
             raise ValueError("World cohorts must be a list.")
         initialize_settlement_cohorts(state, settlement, cohorts)
+        initialize_settlement_radii(settlement)
         player = self._get_player(state, action.actor)
         if player is not None:
             grant_founder_membership(

@@ -29,6 +29,58 @@ def test_met_settlement_projection_includes_server_computed_tier():
     assert "population" in projected
 
 
+def test_territory_radii_are_projected_only_for_known_settlements():
+    world = WorldState.from_dict({
+        "players": [{"id": "player_1"}],
+        "locations": [
+            {"id": "known_site", "name": "Known Site"},
+            {"id": "met_site", "name": "Met Site"},
+        ],
+        "settlements": [
+            {
+                "id": "known_settlement",
+                "location_id": "known_site",
+                "population": 30,
+                "home_radius": 0.75,
+                "influence_radius": 2.25,
+            },
+            {
+                "id": "met_settlement",
+                "location_id": "met_site",
+                "population": 30,
+                "home_radius": 0.75,
+                "influence_radius": 2.25,
+            },
+        ],
+    })
+    layer = InformationLayer()
+    layer.discover_settlement(
+        world,
+        player_id="player_1",
+        settlement_id="known_settlement",
+        level="known",
+    )
+    layer.discover_settlement(
+        world,
+        player_id="player_1",
+        settlement_id="met_settlement",
+        level="met",
+    )
+
+    projected = {
+        item["id"]: item
+        for item in layer.get_player_known_world(
+            world,
+            player_id="player_1",
+        )["settlements"]
+    }
+
+    assert projected["known_settlement"]["home_radius"] == 0.75
+    assert projected["known_settlement"]["influence_radius"] == 2.25
+    assert "home_radius" not in projected["met_settlement"]
+    assert "influence_radius" not in projected["met_settlement"]
+
+
 def test_only_well_known_settlements_receive_capped_cohort_summaries():
     world = WorldState.from_dict({
         "players": [{"id": "player_1"}],

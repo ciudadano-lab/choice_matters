@@ -17,6 +17,7 @@ from environment_profiles import (
 from river_network import generate_river_features
 from road_network import _node_cells, attach_location, generate_road_network
 from economy import get_starting_resources
+from territory_system import initialize_settlement_radii
 from world_content import (
     SettlementStartingAssets,
     SettlementsContent,
@@ -1849,6 +1850,10 @@ def generate_initial_world_state(
         worldHistory=normalize_world_history([{"day": 1, "summary": "The city has collapsed into a fractured survival zone."}]),
         relationships=[],
     )
+    if rules == "current":
+        for settlement in world.settlements:
+            if isinstance(settlement, dict):
+                initialize_settlement_radii(settlement)
     for player in world.players:
         _ensure_player_entities(player)
     world.cityLayout = _generate_city_layout(seed)

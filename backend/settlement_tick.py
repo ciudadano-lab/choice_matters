@@ -39,6 +39,7 @@ from farm_system import (
 from world_content import WorldContent, load_world_content
 from world_state import WorldState, normalize_settlement_record, settlement_tier
 from unrest_events_content import UnrestEvent, load_unrest_events_content
+from territory_system import initialize_settlement_radii, update_settlement_radii
 
 
 _WORSENING_STATUS = {
@@ -111,6 +112,11 @@ class SettlementTick:
             world = WorldState.from_dict(copy.deepcopy(world_state))
         if days == 0:
             return world
+
+        if self.rules_mode == "current":
+            for settlement in world.settlements:
+                if isinstance(settlement, dict):
+                    initialize_settlement_radii(settlement)
 
         day_start = first_day if first_day is not None else world.currentDay + 1
         for day in range(day_start, day_start + days):
@@ -1050,6 +1056,11 @@ class SettlementTick:
         )
         if settlement["population"] <= abandonment_population:
             settlement["status"] = "abandoned"
+        if self.rules_mode == "current":
+            update_settlement_radii(
+                settlement,
+                world.cohorts,
+            )
         changes: dict[str, Any] = {
             "population": {
                 "before": before_population,

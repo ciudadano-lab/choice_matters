@@ -45,6 +45,7 @@ class InformationLayer:
                 "id", "name", "location_id", "location", "coordinates", "faction_id",
                 "status", "population", "morale", "unrest", "defense",
                 "stores", "needs", "tier", "founded_day",
+                "home_radius", "influence_radius",
             ),
         }
         self._discovery_rules = load_world_content().faction_rules.discovery

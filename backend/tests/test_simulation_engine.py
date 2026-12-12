@@ -766,6 +766,8 @@ def test_establish_settlement_creates_filled_record_and_keeps_coordinates():
     assert settlement["population"] >= 3
     assert settlement["population"] <= 10
     assert settlement["tier"] == 1
+    assert "home_radius" not in settlement
+    assert "influence_radius" not in settlement
     assert settlement["foundedDay"] == 4
     assert settlement["founderId"] == "player_1"
     location = result.updatedWorldState["locations"][0]
@@ -799,6 +801,8 @@ def test_current_establish_settlement_keeps_starting_population_and_grant():
 
     settlement = result.updatedWorldState["settlements"][0]
     location = result.updatedWorldState["locations"][0]
+    assert settlement["home_radius"] == 0.5
+    assert settlement["influence_radius"] == 1.5
     founder_membership = result.updatedWorldState["players"][0]["memberships"][
         settlement["id"]
     ]
@@ -978,6 +982,8 @@ def test_current_free_cell_founding_creates_a_discovered_site_and_preserves_old_
     }
     assert site["environment"]
     assert settlement["location_id"] == site["id"]
+    assert settlement["home_radius"] == 0.5
+    assert settlement["influence_radius"] == 1.5
     assert settlement["founderId"] == "player_1"
     assert settlement["faction_id"] is None
     assert "leader_npc_id" not in settlement

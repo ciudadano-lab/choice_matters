@@ -1,0 +1,56 @@
+{
+  "radius_unit": "cell",
+  "military_strength": {
+    "security_tag": "security",
+    "weighted_people_per_strength": 2.0,
+    "strength_cap": 10,
+    "default_role_weight": 0.5,
+    "default_specialization_weight": 1.0,
+    "role_weights": {
+      "guards": 1.0
+    },
+    "specialization_weights": {
+      "perimeter_security": 1.0,
+      "patrol_operations": 0.75,
+      "reconnaissance": 0.5
+    }
+  },
+  "tiers": [
+    {
+      "tier": 1,
+      "home_radius": 0.5,
+      "influence_base": 1.5,
+      "influence_per_strength": 0.25,
+      "influence_cap": 4.0,
+      "max_weekly_growth": 0.5,
+      "max_weekly_shrink": 0.5
+    },
+    {
+      "tier": 2,
+      "home_radius": 0.75,
+      "influence_base": 1.75,
+      "influence_per_strength": 0.3,
+      "influence_cap": 4.75,
+      "max_weekly_growth": 0.5,
+      "max_weekly_shrink": 0.5
+    },
+    {
+      "tier": 3,
+      "home_radius": 1.0,
+      "influence_base": 2.0,
+      "influence_per_strength": 0.35,
+      "influence_cap": 5.5,
+      "max_weekly_growth": 0.5,
+      "max_weekly_shrink": 0.5
+    },
+    {
+      "tier": 4,
+      "home_radius": 1.25,
+      "influence_base": 2.25,
+      "influence_per_strength": 0.4,
+      "influence_cap": 6.25,
+      "max_weekly_growth": 0.5,
+      "max_weekly_shrink": 0.5
+    }
+  ]
+}
