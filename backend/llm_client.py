@@ -8,6 +8,9 @@ GROQ_API_KEY = get_backend_setting("GROQ_API_KEY", "")
 GROQ_MODEL = get_backend_setting("GROQ_MODEL", "openai/gpt-oss-120b")
 GROQ_PARSE_MODEL = get_backend_setting("GROQ_PARSE_MODEL", "openai/gpt-oss-20b")
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+OPENROUTER_API_KEY = get_backend_setting("OPENROUTER_API_KEY", "")
+OPENROUTER_MODEL = get_backend_setting("OPENROUTER_MODEL", "google/gemma-4-31b-it:free")
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 _CALL_CONFIG = {
     "parse": {"temperature": 0.15, "max_tokens": 700},
@@ -17,9 +20,13 @@ _CALL_CONFIG = {
 
 
 async def call_narrator(system_prompt: str, user_text: str, *, purpose: str = "narration") -> str:
-    if not GROQ_API_KEY:
+    is_narration = purpose == "narration"
+    api_key = OPENROUTER_API_KEY if is_narration else GROQ_API_KEY
+    api_url = OPENROUTER_URL if is_narration else GROQ_URL
+    provider = "OpenRouter" if is_narration else "Groq"
+    if not api_key:
         return (
-            "Fallback mode: no Groq API key was configured on the server. "
+            f"Fallback mode: no {provider} API key was configured on the server. "
             "Proceeding with a deterministic fallback narrator. "
             "Next decision: perform the user's requested action using local logic."
         )
@@ -28,7 +35,7 @@ async def call_narrator(system_prompt: str, user_text: str, *, purpose: str = "n
     if config is None:
         raise ValueError(f"Unsupported Groq call purpose: {purpose}")
 
-    model_candidates = [GROQ_MODEL]
+    model_candidates = [OPENROUTER_MODEL] if is_narration else [GROQ_MODEL]
     if purpose == "parse":
         model_candidates = [candidate for candidate in [GROQ_PARSE_MODEL, GROQ_MODEL] if candidate]
         model_candidates = list(dict.fromkeys(model_candidates))
@@ -55,10 +62,10 @@ async def call_narrator(system_prompt: str, user_text: str, *, purpose: str = "n
             for attempt in range(2):
                 try:
                     response = await client.post(
-                        GROQ_URL,
+                        api_url,
                         headers={
                             "Content-Type": "application/json",
-                            "Authorization": f"Bearer {GROQ_API_KEY}",
+                            "Authorization": f"Bearer {api_key}",
                         },
                         json=request_body,
                     )
@@ -67,7 +74,7 @@ async def call_narrator(system_prompt: str, user_text: str, *, purpose: str = "n
                     if attempt == 0:
                         await asyncio.sleep(0.25)
                         continue
-                    raise RuntimeError("Groq request timed out after retry.") from exc
+                    raise RuntimeError(f"{provider} request timed out after retry.") from exc
 
                 if response.status_code == 429 or response.status_code >= 500:
                     if attempt == 0:
@@ -76,13 +83,13 @@ async def call_narrator(system_prompt: str, user_text: str, *, purpose: str = "n
                 break
 
         if response is None:
-            raise RuntimeError("Groq request failed without a response.") from last_error
+            raise RuntimeError(f"{provider} request failed without a response.") from last_error
 
         if response.status_code >= 400:
             body = response.text or "<empty response>"
             last_body = body
             if response.status_code in (401, 403):
-                err = RuntimeError(f"Groq API key was rejected ({response.status_code}). Raw response:\n{body}")
+                err = RuntimeError(f"{provider} API key was rejected ({response.status_code}). Raw response:\n{body}")
                 err.raw_response = body
                 raise err
             if response.status_code == 429:
@@ -93,26 +100,26 @@ async def call_narrator(system_prompt: str, user_text: str, *, purpose: str = "n
                 )
             if response.status_code == 404 and model_name != model_candidates[-1]:
                 continue
-            err = RuntimeError(f"Groq request failed ({response.status_code}). Raw response:\n{body}")
+            err = RuntimeError(f"{provider} request failed ({response.status_code}). Raw response:\n{body}")
             err.raw_response = body
             raise err
 
         try:
             data = response.json()
         except ValueError as exc:
-            err = RuntimeError(f"Groq returned a non-JSON payload. Raw response:\n{response.text}")
+            err = RuntimeError(f"{provider} returned a non-JSON payload. Raw response:\n{response.text}")
             err.raw_response = response.text
             raise err from exc
 
         try:
             return data["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError) as exc:
-            err = RuntimeError(f"Groq response did not contain expected text. Raw response:\n{response.text}")
+            err = RuntimeError(f"{provider} response did not contain expected text. Raw response:\n{response.text}")
             err.raw_response = response.text
             raise err from exc
 
     if last_body is not None:
-        err = RuntimeError(f"Groq request failed for every model candidate. Raw response:\n{last_body}")
+        err = RuntimeError(f"{provider} request failed for every model candidate. Raw response:\n{last_body}")
         err.raw_response = last_body
         raise err
-    raise RuntimeError("Groq request failed without a response.") from last_error
+    raise RuntimeError(f"{provider} request failed without a response.") from last_error

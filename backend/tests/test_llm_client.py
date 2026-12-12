@@ -10,6 +10,7 @@ import llm_client
 
 class DummyClient:
     last_request = None
+    last_url = None
 
     async def __aenter__(self):
         return self
@@ -19,6 +20,7 @@ class DummyClient:
 
     async def post(self, *args, **kwargs):
         type(self).last_request = kwargs
+        type(self).last_url = args[0]
         class FakeResponse:
             status_code = 429
             text = '{"error":{"message":"quota exceeded"}}'
@@ -27,7 +29,7 @@ class DummyClient:
 
 
 def test_call_narrator_returns_fallback_on_quota_error():
-    llm_client.GROQ_API_KEY = "fake-key"
+    llm_client.OPENROUTER_API_KEY = "fake-key"
 
     with patch("llm_client.httpx.AsyncClient", return_value=DummyClient()):
         result = asyncio.run(llm_client.call_narrator("prompt", "take action"))
@@ -51,16 +53,18 @@ def test_parse_call_uses_low_variance_json_configuration():
 
 
 def test_narration_call_uses_creative_configuration_without_json_mode():
-    llm_client.GROQ_API_KEY = "fake-key"
+    llm_client.OPENROUTER_API_KEY = "fake-key"
 
     with patch("llm_client.httpx.AsyncClient", return_value=DummyClient()):
         asyncio.run(llm_client.call_narrator("prompt", "narrate", purpose="narration"))
 
     request = DummyClient.last_request["json"]
-    assert request["model"] == llm_client.GROQ_MODEL
+    assert request["model"] == llm_client.OPENROUTER_MODEL
+    assert DummyClient.last_url == llm_client.OPENROUTER_URL
     assert request["temperature"] == 0.8
     assert request["max_tokens"] == 900
-    assert request.get("reasoning_effort") == "low"
+    assert DummyClient.last_request["headers"]["Authorization"] == "Bearer fake-key"
+    assert "reasoning_effort" not in request
     assert "response_format" not in request
 
 
@@ -71,6 +75,8 @@ def test_summary_call_uses_small_low_variance_configuration():
         asyncio.run(llm_client.call_narrator("prompt", "summarize", purpose="summary"))
 
     request = DummyClient.last_request["json"]
+    assert DummyClient.last_url == llm_client.GROQ_URL
+    assert DummyClient.last_request["headers"]["Authorization"] == "Bearer fake-key"
     assert request["temperature"] == 0.15
     assert request["max_tokens"] == 500
     assert request.get("reasoning_effort") == "low"
