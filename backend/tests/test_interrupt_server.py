@@ -1,5 +1,7 @@
 import asyncio
 import copy
+import json
+from datetime import datetime, timedelta
 
 import main
 from game_data import fresh_room_state
@@ -95,7 +97,10 @@ def test_prompt_is_player_scoped_and_reconnect_state_contains_own_prompt():
     assert prompt is not None
     assert prompt["runId"] == "run-1"
     assert prompt["version"] == 1
-    assert prompt["sceneSummary"].startswith("An encounter interrupted your")
+    assert prompt["sceneSummary"] == prompt["scene"]["headline"]
+    assert prompt["scene"]["where"]["name"]
+    assert prompt["scene"]["where"]["type"]
+    assert len(prompt["scene"]["details"]) <= 3
     assert prompt["options"]
     assert all("preview" in option for option in prompt["options"])
     assert prompt["alreadyChosen"] is False
@@ -438,6 +443,507 @@ def test_timer_recovery_reschedules_paused_run_without_live_timer(monkeypatch):
     asyncio.run(main.recover_paused_period_timers())
 
     assert scheduled == [("TEST2", room["pausedRun"], room["interruptDeadline"])]
+
+
+def test_awaiting_announce_is_skipped_by_timer_recovery_then_announced_on_restart(monkeypatch):
+    room = _room()
+    room["pausedRun"]["announcementState"] = "awaiting_announce"
+    room.pop("interruptDeadline", None)
+    broadcasts = []
+    scheduled = []
+    socket = FakeWebSocket()
+    monkeypatch.setattr(main, "list_rooms", lambda: [("RESTART", room)])
+    monkeypatch.setattr(main, "get_room", lambda _code: room)
+    monkeypatch.setattr(main, "save_room", lambda *_args: asyncio.sleep(0))
+    monkeypatch.setattr(main.manager, "connection_for_slot", lambda _code, _slot: socket)
+    monkeypatch.setattr(
+        main.manager,
+        "broadcast",
+        lambda _code, payload: _capture(broadcasts, payload),
+    )
+    monkeypatch.setattr(main, "broadcast_state", lambda *_args: asyncio.sleep(0))
+    def schedule(code, paused, deadline):
+        scheduled.append((code, paused, deadline))
+        main._interrupt_timeout_tasks[code] = asyncio.create_task(asyncio.sleep(60))
+
+    monkeypatch.setattr(main, "_schedule_interrupt_timeout", schedule)
+    main._interrupt_timeout_tasks.pop("RESTART", None)
+    main._paused_rooms.clear()
+    main._pause_announcements_in_progress.clear()
+
+    asyncio.run(main.recover_paused_period_timers())
+
+    assert [item["type"] for item in broadcasts] == ["world_paused"]
+    assert any(item["type"] == "decision_prompt" for item in socket.messages)
+    assert room["pausedRun"]["announcementState"] == "announced"
+    assert len(scheduled) == 1
+    assert scheduled[0][2] == room["interruptDeadline"]
+    main._interrupt_timeout_tasks["RESTART"].cancel()
+    main._interrupt_timeout_tasks.pop("RESTART", None)
+
+
+def _capture(target, payload):
+    target.append(copy.deepcopy(payload))
+    return asyncio.sleep(0)
+
+
+def test_announcement_sets_full_deadline_and_schedules_after_prompt(monkeypatch):
+    room = _room()
+    room["pausedRun"]["announcementState"] = "awaiting_announce"
+    room.pop("interruptDeadline", None)
+    events = []
+    socket = FakeWebSocket()
+    monkeypatch.setattr(main, "get_room", lambda _code: room)
+    monkeypatch.setattr(main, "save_room", lambda *_args: asyncio.sleep(0))
+    monkeypatch.setattr(main.manager, "connection_for_slot", lambda _code, _slot: socket)
+
+    async def broadcast(_code, payload):
+        events.append(payload["type"])
+        if payload["type"] == "world_paused":
+            events.append(payload)
+
+    async def broadcast_state(*_args):
+        events.append("state")
+
+    def schedule(_code, _paused, _deadline):
+        events.append("timer_scheduled")
+
+    monkeypatch.setattr(main.manager, "broadcast", broadcast)
+    monkeypatch.setattr(main, "broadcast_state", broadcast_state)
+    monkeypatch.setattr(main, "_schedule_interrupt_timeout", schedule)
+    main._pause_announcements_in_progress.clear()
+
+    asyncio.run(main._announce_paused_run("ANNOUNCE", room))
+
+    announced = next(item for item in events if isinstance(item, dict))
+    server_time = datetime.fromisoformat(announced["serverTime"])
+    deadline = datetime.fromisoformat(announced["deadline"])
+    assert deadline >= server_time + timedelta(
+        seconds=main.INTERRUPT_TIMEOUT_SECONDS
+    )
+    assert events.index("world_paused") < events.index("timer_scheduled")
+    assert socket.messages[-1]["type"] == "decision_prompt"
+    assert events.index("timer_scheduled") > events.index("state")
+
+
+def _resolved_record(pending, *, outcome="hurt", choice="hold"):
+    return {
+        "playerId": pending["playerId"],
+        "actionId": pending["actionId"],
+        "actionType": pending["actionType"],
+        "day": pending["day"],
+        "time": pending["time"],
+        "isAmbient": pending["isAmbient"],
+        "outcomeTier": "success",
+        "chosenOption": choice,
+        "encounterOutcome": {
+            "outcome": outcome,
+            "reasons": [{"type": "factor", "text": "hurts: hidden factor text"}],
+            "modifiers": [{"id": "test_modifier"}],
+            "effects": {
+                "player_changes": {"health": -10},
+                "resource_changes": {},
+            },
+        },
+    }
+
+
+def test_defaulted_choice_has_honest_fallback_and_private_resolution_status(monkeypatch):
+    room = _room()
+    pending = room["pausedRun"]["pendingEncounters"][0]
+    record = _resolved_record(pending)
+
+    class FakeTick:
+        def __init__(self, *_args, **_kwargs):
+            self.last_period_outcome = {}
+            self.last_policy_day_outcomes = []
+            self.last_resolved_encounters = []
+
+        def resume_period(self, world, *_args, **_kwargs):
+            self.last_resolved_encounters = [copy.deepcopy(record)]
+            return world, None
+
+    monkeypatch.setattr(main, "WorldTick", FakeTick)
+    monkeypatch.setattr(main, "get_room", lambda _code: room)
+    monkeypatch.setattr(main, "save_room", lambda *_args: asyncio.sleep(0))
+    monkeypatch.setattr(main, "_seed_from_code", lambda _code: 1729)
+    monkeypatch.setattr(main, "_complete_round", lambda *_args: asyncio.sleep(0))
+    monkeypatch.setattr(main, "_maybe_start_round", lambda *_args: asyncio.sleep(0))
+    monkeypatch.setattr(main, "_queue_resolved_encounters", lambda *_args: None)
+    monkeypatch.setattr(
+        main.manager,
+        "broadcast",
+        lambda *_args: asyncio.sleep(0),
+    )
+
+    asyncio.run(
+        main._resume_paused_period(
+            "DEFAULTED",
+            "run-1",
+            1,
+            timed_out=True,
+        )
+    )
+
+    entry = room["players"]["1"]["log"][-1]
+    assert entry["defaulted"] is True
+    assert entry["choiceStatus"] == "defaulted"
+    assert entry["text"].startswith(
+        "You didn't choose in time, so you held your ground."
+    )
+    assert "You chose to hold" not in entry["text"]
+    assert "hurts:" not in entry["text"]
+    assert "helps:" not in entry["text"]
+    assert entry["text"] != "You take a break to rest and recover."
+    assert "hurts: hidden factor text" in " ".join(entry["details"])
+
+
+def test_scene_uses_only_visible_state_and_has_safe_location_fallback():
+    room = _room()
+    pending = room["pausedRun"]["pendingEncounters"][0]
+    pending["target"] = room["world_state"]["locations"][0]["id"]
+    location = next(
+        item
+        for item in room["world_state"]["locations"]
+        if item["id"] == pending["target"]
+    )
+    location["name"] = "Visible Clinic"
+    location["type"] = "clinic"
+    location["visibleState"] = {"status": "unknown"}
+    location["actualState"] = {"zombies": 917, "secret": "HIDDEN_SECRET"}
+    location["dangerLevel"] = 99
+    location["zombiePopulation"] = 917
+    location["knownInformation"] = [{
+        "playerId": "player_2",
+        "source": "direct_observation",
+        "reliability": 1.0,
+        "confidence": 1.0,
+        "content": "Another player saw hostile activity.",
+    }]
+
+    scene = main._build_encounter_scene(room, pending)
+
+    assert scene["where"] == {"name": "Visible Clinic", "type": "clinic"}
+    assert scene["dangerLabel"] == "Not observed"
+    assert scene["noiseLabel"] == "Not observed"
+    assert "917" not in repr(scene)
+    assert "HIDDEN_SECRET" not in repr(scene)
+
+
+def test_compact_encounter_prompt_keeps_multiple_scenes_under_target_size():
+    room = _room()
+    pending = room["pausedRun"]["pendingEncounters"][0]
+    entries = []
+    for index in range(3):
+        item = copy.deepcopy(pending)
+        item["actionId"] = f"action-{index}"
+        record = _resolved_record(item, outcome="close_call")
+        entry = main._fallback_encounter_entry(
+            item,
+            record,
+            room,
+            entry_id=f"entry-{index}",
+        )
+        entries.append((item, record, entry))
+
+    prompt, token_estimate = main._build_compact_encounter_prompt(
+        room,
+        1,
+        entries,
+        ["recent line one", "recent line two", "ignored third line"],
+    )
+
+    assert token_estimate <= 1500
+    parsed = json.loads(prompt.split("\n", maxsplit=1)[1])
+    assert len(parsed["encounters"]) == 3
+    assert parsed["recentContext"] == ["recent line one", "recent line two"]
+
+
+def test_narrator_sleeps_five_seconds_without_delaying_world_resumed(monkeypatch):
+    room = _room()
+    pending = room["pausedRun"]["pendingEncounters"][0]
+    record = _resolved_record(pending, outcome="close_call")
+    broadcasts = []
+    narrator_started = asyncio.Event()
+    narrator_finished = asyncio.Event()
+
+    class FakeTick:
+        def __init__(self, *_args, **_kwargs):
+            self.last_period_outcome = {}
+            self.last_policy_day_outcomes = []
+            self.last_resolved_encounters = []
+
+        def resume_period(self, world, *_args, **_kwargs):
+            self.last_resolved_encounters = [copy.deepcopy(record)]
+            return world, _paused(room, run_id="run-2", version=2)
+
+    async def fake_narrator(*_args, **_kwargs):
+        narrator_started.set()
+        await asyncio.sleep(5)
+        narrator_finished.set()
+        return json.dumps({
+            "entries": [{
+                "entryId": room["players"]["1"]["log"][-1]["entryId"],
+                "text": "You avoided the immediate danger.",
+            }]
+        })
+
+    async def fake_broadcast(_code, payload):
+        broadcasts.append(payload["type"])
+        if payload["type"] == "world_paused":
+            broadcasts.append(copy.deepcopy(payload))
+
+    async def fake_save(*_args):
+        return None
+
+    monkeypatch.setattr(main, "WorldTick", FakeTick)
+    monkeypatch.setattr(main, "get_room", lambda _code: room)
+    monkeypatch.setattr(main, "save_room", fake_save)
+    monkeypatch.setattr(main, "_seed_from_code", lambda _code: 1729)
+    monkeypatch.setattr(main, "_complete_round", lambda *_args: asyncio.sleep(0))
+    monkeypatch.setattr(main, "_maybe_start_round", lambda *_args: asyncio.sleep(0))
+    monkeypatch.setattr(main.manager, "broadcast", fake_broadcast)
+    monkeypatch.setattr(main, "broadcast_state", lambda *_args: asyncio.sleep(0))
+    monkeypatch.setattr(main.manager, "connection_for_slot", lambda *_code: None)
+    monkeypatch.setattr(main, "_schedule_interrupt_timeout", lambda *_args: None)
+    monkeypatch.setattr(main, "call_narrator", fake_narrator)
+    monkeypatch.setattr(main, "_append_interrupt_flow_log", lambda *_args: None)
+    monkeypatch.setattr(main, "append_debug_log", lambda *_args: None)
+
+    async def run():
+        await asyncio.wait_for(
+            main._resume_paused_period(
+                "SLOW",
+                "run-1",
+                1,
+                timed_out=True,
+            ),
+            timeout=1,
+        )
+        assert "world_paused" in broadcasts
+        announced = next(item for item in broadcasts if isinstance(item, dict))
+        server_time = datetime.fromisoformat(announced["serverTime"])
+        deadline = datetime.fromisoformat(announced["deadline"])
+        assert deadline >= server_time + timedelta(
+            seconds=main.INTERRUPT_TIMEOUT_SECONDS
+        )
+        assert narrator_finished.is_set() is False
+        await narrator_started.wait()
+        assert "SLOW" not in main._resume_in_progress
+        assert "SLOW" not in main._round_processing
+        assert not main.get_room_lock("SLOW").locked()
+        await main._interrupt_narration_tasks["SLOW"]
+        assert narrator_finished.is_set()
+
+    asyncio.run(run())
+
+
+def _narration_fixture(room, count=1):
+    before = copy.deepcopy(room)
+    after = copy.deepcopy(room)
+    pending = []
+    records = []
+    for index in range(count):
+        item = copy.deepcopy(room["pausedRun"]["pendingEncounters"][0])
+        item["actionId"] = f"narration-action-{index}"
+        record = _resolved_record(item, outcome="close_call")
+        record["entryId"] = f"entry-{index}"
+        record["choiceStatus"] = "chosen"
+        fallback = main._fallback_encounter_entry(
+            item,
+            record,
+            after,
+            entry_id=record["entryId"],
+        )
+        after["players"]["1"]["log"].append(fallback)
+        pending.append(item)
+        records.append(record)
+    return before, after, pending, records
+
+
+def test_one_compact_narration_call_updates_all_player_entries_in_place(monkeypatch):
+    room = _room()
+    before, after, pending, records = _narration_fixture(room, count=2)
+    saved = []
+    calls = []
+    socket = FakeWebSocket()
+    main.manager.rooms["NARRATE"] = [{"ws": socket, "slot": 1}]
+    monkeypatch.setattr(main, "get_room", lambda _code: after)
+
+    async def fake_narrator(prompt, *_args, **_kwargs):
+        calls.append(prompt)
+        payload = json.loads(prompt.split("\n", maxsplit=1)[1])
+        return json.dumps({
+            "entries": [
+                {"entryId": item["entryId"], "text": f"AI story {index + 1}."}
+                for index, item in enumerate(payload["encounters"])
+            ]
+        })
+
+    async def fake_save(_code, state):
+        saved.append(copy.deepcopy(state))
+
+    monkeypatch.setattr(main, "call_narrator", fake_narrator)
+    monkeypatch.setattr(main, "save_room", fake_save)
+    monkeypatch.setattr(main, "_append_interrupt_flow_log", lambda *_args: None)
+
+    asyncio.run(
+        main._narrate_resolved_encounters(
+            "NARRATE",
+            before,
+            after,
+            pending,
+            records,
+        )
+    )
+
+    assert len(calls) == 1
+    assert len(json.loads(calls[0].split("\n", maxsplit=1)[1])["encounters"]) == 2
+    assert [entry["text"] for entry in after["players"]["1"]["log"][-2:]] == [
+        "AI story 1.",
+        "AI story 2.",
+    ]
+    assert len(saved) == 1
+    assert [item["type"] for item in socket.messages] == [
+        "log_entry_updated",
+        "log_entry_updated",
+    ]
+    assert [item["entryId"] for item in socket.messages] == ["entry-0", "entry-1"]
+    main.manager.rooms.pop("NARRATE", None)
+
+
+def test_failed_narration_keeps_fallback_entry_unchanged(monkeypatch):
+    room = _room()
+    before, after, pending, records = _narration_fixture(room)
+    fallback = copy.deepcopy(after["players"]["1"]["log"][-1])
+    calls = []
+    monkeypatch.setattr(main, "get_room", lambda _code: after)
+    monkeypatch.setattr(main, "save_room", lambda *_args: asyncio.sleep(0))
+    monkeypatch.setattr(main, "_append_interrupt_flow_log", lambda *_args: None)
+    monkeypatch.setattr(main, "append_debug_log", lambda *_args: None)
+
+    async def fail(*_args, **_kwargs):
+        calls.append(True)
+        raise RuntimeError("narrator unavailable")
+
+    monkeypatch.setattr(main, "call_narrator", fail)
+
+    asyncio.run(
+        main._narrate_resolved_encounters(
+            "FAILED",
+            before,
+            after,
+            pending,
+            records,
+        )
+    )
+
+    assert len(calls) == 2
+    assert after["players"]["1"]["log"][-1] == fallback
+
+
+def test_narration_finishing_after_room_removal_does_not_write(monkeypatch):
+    room = _room()
+    before, after, pending, records = _narration_fixture(room)
+    fallback = copy.deepcopy(after["players"]["1"]["log"][-1])
+    updates = []
+    monkeypatch.setattr(main, "get_room", lambda _code: None)
+    monkeypatch.setattr(main, "save_room", lambda *_args: asyncio.sleep(0))
+    monkeypatch.setattr(main, "_send_player_entry_update", lambda *_args: _capture(updates, _args))
+    monkeypatch.setattr(main, "_append_interrupt_flow_log", lambda *_args: None)
+
+    async def narrator(*_args, **_kwargs):
+        await asyncio.sleep(0.01)
+        return json.dumps({
+            "entries": [{"entryId": "entry-0", "text": "Late narration."}]
+        })
+
+    monkeypatch.setattr(main, "call_narrator", narrator)
+    asyncio.run(
+        main._narrate_resolved_encounters(
+            "REMOVED",
+            before,
+            after,
+            pending,
+            records,
+        )
+    )
+    assert after["players"]["1"]["log"][-1] == fallback
+    assert updates == []
+
+
+def test_narration_finishing_after_player_slot_removal_does_not_write(monkeypatch):
+    room = _room()
+    before, after, pending, records = _narration_fixture(room)
+    fallback = copy.deepcopy(after["players"]["1"]["log"][-1])
+    current = copy.deepcopy(after)
+    current["players"].pop("1")
+    saved = []
+    monkeypatch.setattr(main, "get_room", lambda _code: current)
+    monkeypatch.setattr(main, "save_room", lambda *_args: _capture(saved, True))
+    monkeypatch.setattr(main, "_append_interrupt_flow_log", lambda *_args: None)
+
+    async def narrator(*_args, **_kwargs):
+        return json.dumps({
+            "entries": [{"entryId": "entry-0", "text": "Late narration."}]
+        })
+
+    monkeypatch.setattr(main, "call_narrator", narrator)
+    asyncio.run(
+        main._narrate_resolved_encounters(
+            "MISSING_SLOT",
+            before,
+            after,
+            pending,
+            records,
+        )
+    )
+    assert after["players"]["1"]["log"][-1] == fallback
+    assert saved == []
+
+
+def test_room_narration_queue_preserves_order_and_caps_backlog(monkeypatch):
+    main._interrupt_narration_queues.pop("QUEUE", None)
+    main._interrupt_narration_tasks.pop("QUEUE", None)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    order = []
+    logged = []
+
+    async def fake_narrate(_room, _before, _after, _pending, records, timing):
+        order.append(timing["run_id"])
+        if timing["run_id"] == "first":
+            started.set()
+            await release.wait()
+
+    async def run():
+        monkeypatch.setattr(main, "_narrate_resolved_encounters", fake_narrate)
+        monkeypatch.setattr(main, "_append_interrupt_flow_log", lambda item: logged.append(item))
+        for run_id in ["first", "queued-0", "queued-1", "queued-2", "queued-3", "queued-4", "dropped"]:
+            main._queue_resolved_encounters(
+                "QUEUE",
+                {},
+                {},
+                [],
+                [{
+                    "entryId": run_id,
+                    "encounterOutcome": {"outcome": "evaded"},
+                }],
+                {"run_id": run_id},
+            )
+            if run_id == "first":
+                await started.wait()
+        queue = main._interrupt_narration_queues["QUEUE"]
+        assert queue.qsize() == main.INTERRUPT_NARRATION_BACKLOG_LIMIT
+        assert any(item.get("finish_reason") == "backlog_cap" for item in logged)
+        release.set()
+        await main._interrupt_narration_tasks["QUEUE"]
+        assert order == [
+            "first", "queued-0", "queued-1", "queued-2", "queued-3", "queued-4"
+        ]
+        assert "QUEUE" not in main._interrupt_narration_queues
+
+    asyncio.run(run())
 
 
 def test_tracked_timer_recovery_does_not_scan_all_rooms(monkeypatch):

@@ -29,7 +29,7 @@ class DummyClient:
 
 
 def test_call_narrator_returns_fallback_on_quota_error():
-    llm_client.OPENROUTER_API_KEY = "fake-key"
+    llm_client.GEMINI_API_KEY = "fake-key"
 
     with patch("llm_client.httpx.AsyncClient", return_value=DummyClient()):
         result = asyncio.run(llm_client.call_narrator("prompt", "take action"))
@@ -53,19 +53,43 @@ def test_parse_call_uses_low_variance_json_configuration():
 
 
 def test_narration_call_uses_creative_configuration_without_json_mode():
-    llm_client.OPENROUTER_API_KEY = "fake-key"
+    llm_client.GEMINI_API_KEY = "fake-key"
 
     with patch("llm_client.httpx.AsyncClient", return_value=DummyClient()):
         asyncio.run(llm_client.call_narrator("prompt", "narrate", purpose="narration"))
 
     request = DummyClient.last_request["json"]
-    assert request["model"] == llm_client.OPENROUTER_MODEL
-    assert DummyClient.last_url == llm_client.OPENROUTER_URL
-    assert request["temperature"] == 0.8
-    assert request["max_tokens"] == 900
-    assert DummyClient.last_request["headers"]["Authorization"] == "Bearer fake-key"
-    assert "reasoning_effort" not in request
-    assert "response_format" not in request
+    assert DummyClient.last_url == llm_client.GEMINI_URL.format(model=llm_client.GEMINI_MODEL)
+    assert request["systemInstruction"] == {"parts": [{"text": "prompt"}]}
+    assert request["contents"] == [{"role": "user", "parts": [{"text": "narrate"}]}]
+    assert request["generationConfig"] == {"temperature": 0.8, "maxOutputTokens": 900}
+    assert DummyClient.last_request["headers"]["x-goog-api-key"] == "fake-key"
+
+
+def test_gemini_narration_extracts_generated_text():
+    llm_client.GEMINI_API_KEY = "fake-key"
+
+    class GeminiSuccess:
+        status_code = 200
+        text = '{"candidates":[{"content":{"parts":[{"text":"Generated "},{"text":"narration"}]}}]}'
+
+        def json(self):
+            return {
+                "candidates": [
+                    {"content": {"parts": [{"text": "Generated "}, {"text": "narration"}]}}
+                ]
+            }
+
+    class GeminiClient(DummyClient):
+        async def post(self, *args, **kwargs):
+            type(self).last_request = kwargs
+            type(self).last_url = args[0]
+            return GeminiSuccess()
+
+    with patch("llm_client.httpx.AsyncClient", return_value=GeminiClient()):
+        result = asyncio.run(llm_client.call_narrator("prompt", "narrate"))
+
+    assert result == "Generated narration"
 
 
 def test_summary_call_uses_small_low_variance_configuration():

@@ -1,0 +1,116 @@
+{
+  "scenes": [
+    {
+      "source": "ambient",
+      "locationType": "*",
+      "timeBand": "night",
+      "dangerBand": "high",
+      "noiseBand": "*",
+      "headline": "A nearby disturbance draws your attention at {location}.",
+      "details": [
+        "You notice signs of immediate danger nearby.",
+        "The source of the disturbance is not clear."
+      ]
+    },
+    {
+      "source": "ambient",
+      "locationType": "*",
+      "timeBand": "night",
+      "dangerBand": "*",
+      "noiseBand": "high",
+      "headline": "A loud disturbance breaks the quiet at {location}.",
+      "details": [
+        "The noise makes it harder to judge what is nearby.",
+        "You have only a moment to react."
+      ]
+    },
+    {
+      "source": "ambient",
+      "locationType": "*",
+      "timeBand": "night",
+      "dangerBand": "*",
+      "noiseBand": "*",
+      "headline": "Something nearby interrupts you at {location}.",
+      "details": [
+        "You hear movement, but cannot tell exactly what caused it.",
+        "The area is dim and quiet around you."
+      ]
+    },
+    {
+      "source": "ambient",
+      "locationType": "*",
+      "timeBand": "*",
+      "dangerBand": "high",
+      "noiseBand": "*",
+      "headline": "Signs of danger catch your attention at {location}.",
+      "details": [
+        "You notice activity close by.",
+        "There is little time to decide how to respond."
+      ]
+    },
+    {
+      "source": "ambient",
+      "locationType": "*",
+      "timeBand": "*",
+      "dangerBand": "*",
+      "noiseBand": "*",
+      "headline": "A nearby disturbance interrupts you at {location}.",
+      "details": [
+        "You notice movement nearby.",
+        "Its source is not clear from what you can see."
+      ]
+    },
+    {
+      "source": "primary",
+      "locationType": "building",
+      "timeBand": "day",
+      "dangerBand": "low",
+      "noiseBand": "*",
+      "headline": "Movement interrupts your work inside {location}.",
+      "details": [
+        "You spot activity near the building.",
+        "You can react before it gets closer."
+      ]
+    },
+    {
+      "source": "primary",
+      "locationType": "*",
+      "timeBand": "night",
+      "dangerBand": "*",
+      "noiseBand": "low",
+      "headline": "A quiet movement interrupts you at {location}.",
+      "details": [
+        "You catch a faint sound nearby.",
+        "The source is difficult to see in the dark."
+      ]
+    },
+    {
+      "source": "primary",
+      "locationType": "*",
+      "timeBand": "*",
+      "dangerBand": "*",
+      "noiseBand": "*",
+      "headline": "An encounter interrupts you at {location}.",
+      "details": [
+        "Something nearby demands your attention.",
+        "You must decide how to respond."
+      ]
+    }
+  ],
+  "choice_templates": {
+    "investigate": "You paused to look for more information.",
+    "hide": "You tried to stay out of sight.",
+    "ambush": "You tried to strike before the threat closed in.",
+    "barricade": "You took cover behind nearby protection.",
+    "flee": "You tried to get away from the danger.",
+    "fight": "You confronted the danger directly.",
+    "eat": "You ate to steady yourself.",
+    "hold": "You held your ground and watched for an opening."
+  },
+  "outcome_templates": {
+    "evaded": "You avoided the immediate danger.",
+    "close_call": "You got through the close call, but it took a toll.",
+    "hurt": "You were hurt in the encounter.",
+    "serious": "You suffered a serious injury."
+  }
+}

@@ -8,22 +8,21 @@ GROQ_API_KEY = get_backend_setting("GROQ_API_KEY", "")
 GROQ_MODEL = get_backend_setting("GROQ_MODEL", "openai/gpt-oss-120b")
 GROQ_PARSE_MODEL = get_backend_setting("GROQ_PARSE_MODEL", "openai/gpt-oss-20b")
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
-OPENROUTER_API_KEY = get_backend_setting("OPENROUTER_API_KEY", "")
-OPENROUTER_MODEL = get_backend_setting("OPENROUTER_MODEL", "google/gemma-4-31b-it:free")
-OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+GEMINI_API_KEY = get_backend_setting("GEMINI_API_KEY", "")
+GEMINI_MODEL = get_backend_setting("GEMINI_MODEL", "gemini-4-hydrogen")
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
 _CALL_CONFIG = {
-    "parse": {"temperature": 0.15, "max_tokens": 700},
-    "narration": {"temperature": 0.8, "max_tokens": 900},
-    "summary": {"temperature": 0.15, "max_tokens": 500},
+    "parse": {"temperature": 0.15, "max_tokens": 1000},
+    "narration": {"temperature": 0.8, "max_tokens": 3000},
+    "summary": {"temperature": 0.15, "max_tokens": 1000},
 }
 
 
 async def call_narrator(system_prompt: str, user_text: str, *, purpose: str = "narration") -> str:
     is_narration = purpose == "narration"
-    api_key = OPENROUTER_API_KEY if is_narration else GROQ_API_KEY
-    api_url = OPENROUTER_URL if is_narration else GROQ_URL
-    provider = "OpenRouter" if is_narration else "Groq"
+    api_key = GEMINI_API_KEY if is_narration else GROQ_API_KEY
+    provider = "Google AI Studio" if is_narration else "Groq"
     if not api_key:
         return (
             f"Fallback mode: no {provider} API key was configured on the server. "
@@ -35,7 +34,7 @@ async def call_narrator(system_prompt: str, user_text: str, *, purpose: str = "n
     if config is None:
         raise ValueError(f"Unsupported Groq call purpose: {purpose}")
 
-    model_candidates = [OPENROUTER_MODEL] if is_narration else [GROQ_MODEL]
+    model_candidates = [GEMINI_MODEL] if is_narration else [GROQ_MODEL]
     if purpose == "parse":
         model_candidates = [candidate for candidate in [GROQ_PARSE_MODEL, GROQ_MODEL] if candidate]
         model_candidates = list(dict.fromkeys(model_candidates))
@@ -44,18 +43,35 @@ async def call_narrator(system_prompt: str, user_text: str, *, purpose: str = "n
     last_error = None
 
     for model_name in model_candidates:
-        request_body = {
-            "model": model_name,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_text or "begin"},
-            ],
-            **config,
-        }
-        if "gpt-oss" in model_name:
-            request_body["reasoning_effort"] = "low"
-        if purpose == "parse":
-            request_body["response_format"] = {"type": "json_object"}
+        if is_narration:
+            request_body = {
+                "systemInstruction": {"parts": [{"text": system_prompt}]},
+                "contents": [{"role": "user", "parts": [{"text": user_text or "begin"}]}],
+                "generationConfig": {
+                    "temperature": config["temperature"],
+                    "maxOutputTokens": config["max_tokens"],
+                },
+            }
+            api_url = GEMINI_URL.format(model=model_name)
+            headers = {"Content-Type": "application/json", "x-goog-api-key": api_key}
+        else:
+            request_body = {
+                "model": model_name,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_text or "begin"},
+                ],
+                **config,
+            }
+            if "gpt-oss" in model_name:
+                request_body["reasoning_effort"] = "low"
+            if purpose == "parse":
+                request_body["response_format"] = {"type": "json_object"}
+            api_url = GROQ_URL
+            headers = {
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {api_key}",
+            }
 
         response = None
         async with httpx.AsyncClient(timeout=60) as client:
@@ -63,10 +79,7 @@ async def call_narrator(system_prompt: str, user_text: str, *, purpose: str = "n
                 try:
                     response = await client.post(
                         api_url,
-                        headers={
-                            "Content-Type": "application/json",
-                            "Authorization": f"Bearer {api_key}",
-                        },
+                        headers=headers,
                         json=request_body,
                     )
                 except httpx.TimeoutException as exc:
@@ -112,8 +125,18 @@ async def call_narrator(system_prompt: str, user_text: str, *, purpose: str = "n
             raise err from exc
 
         try:
+            if is_narration:
+                parts = data["candidates"][0]["content"]["parts"]
+                text = "".join(part["text"] for part in parts if "text" in part)
+                if not text:
+                    raise ValueError("Google AI Studio response contained no text")
+                return text
             return data["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError) as exc:
+            err = RuntimeError(f"{provider} response did not contain expected text. Raw response:\n{response.text}")
+            err.raw_response = response.text
+            raise err from exc
+        except ValueError as exc:
             err = RuntimeError(f"{provider} response did not contain expected text. Raw response:\n{response.text}")
             err.raw_response = response.text
             raise err from exc
