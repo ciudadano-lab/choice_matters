@@ -744,7 +744,12 @@ class SimulationEngine:
         state["activeEvents"] = state.get("activeEvents", []) + result["worldEventsTriggered"]
         state["discoveredInformation"] = state.get("discoveredInformation", []) + result["informationDiscovered"]
         state["relationships"] = state.get("relationships", []) + result["factionRelationshipChanges"]
-        state["worldHistory"] = state.get("worldHistory", []) + [{"day": state.get("currentDay", 1), "summary": f"{action.actionType} resolved"}]
+        state["worldHistory"] = state.get("worldHistory", []) + [{
+            "day": state.get("currentDay", 1),
+            "summary": f"{action.actionType} resolved",
+            "visibility": "private",
+            "playerId": action.actor,
+        }]
 
         for change in result["playerStatusChanges"]:
             player = next((item for item in state["players"] if item.get("id") == change.get("playerId")), None)

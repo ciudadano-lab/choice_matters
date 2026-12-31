@@ -101,9 +101,17 @@ INTERRUPT_NARRATION_PROMPT_TOKEN_LIMIT = 1500
 
 def append_debug_log(message: str) -> None:
     log_path = LOG_DIR / "decision_errors.log"
-    timestamp = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+    room_match = re.search(
+        r"""["']?room["']?\s*[:=]\s*["']?([A-Za-z0-9_-]+)""",
+        message,
+    )
+    room_code = room_match.group(1) if room_match else "unknown"
     with log_path.open("a", encoding="utf-8") as handle:
-        handle.write(f"[{timestamp}] {message}\n")
+        for line in message.splitlines() or [""]:
+            timestamp = datetime.now(timezone.utc).isoformat()
+            formatted = f"[{timestamp}] room={room_code} {line}"
+            handle.write(formatted + "\n")
+            print(formatted, flush=True)
 
 
 def _apply_live_action(
@@ -312,7 +320,7 @@ def api_get_room(code: str):
     state = get_room(code.upper())
     if state is None:
         raise HTTPException(404, "Room not found")
-    return {"code": code.upper(), "state": state}
+    return {"code": code.upper(), "state": build_client_state(state, None)}
 
 
 # One lock per room so concurrent rooms don't block each other, but two
@@ -638,9 +646,222 @@ def _build_interrupt_prompt(state: dict[str, Any], slot: int) -> dict[str, Any] 
     }
 
 
+CLIENT_ROOM_STATE_KEYS = {
+    "chat",
+    "interactions",
+    "meta",
+    "occupied",
+    "pendingDecisions",
+    "roundNumber",
+    "strategicPeriodDays",
+    "strategicPeriodOutcome",
+}
+
+CLIENT_WORLD_STATE_KEYS = {
+    "activeEvents",
+    "cityLayout",
+    "currentDay",
+    "currentSeason",
+    "currentTime",
+    "currentYear",
+    "dayOfYear",
+    "farms",
+    "geography",
+    "herds",
+    "internalEvents",
+    "locations",
+    "players",
+    "resources",
+    "seed",
+    "weather",
+    "worldHistory",
+}
+
+PRIVATE_PLAYER_FIELDS = {
+    "currentPolicy",
+    "entities",
+    "facts",
+    "health",
+    "hunger",
+    "inventory",
+    "log",
+    "loyalty",
+    "pendingDecisions",
+    "pendingEvents",
+    "philosophy",
+    "plan",
+    "planText",
+    "recap",
+    "resentment",
+    "stamina",
+    "statusEffects",
+    "stress",
+    "storySummary",
+    "threads",
+    "thirst",
+    "trust",
+    "trustRelationships",
+}
+
+PUBLIC_HISTORY_OPENING = (
+    "The city has collapsed into a fractured survival zone."
+)
+
+
+def _client_player_stub(slot: int, alive: bool = True) -> dict[str, Any]:
+    return {
+        "facts": {"name": f"Survivor {slot}"},
+        "status": "alive" if alive else "dead",
+    }
+
+
+def _history_ids(known_world: dict[str, Any], key: str) -> set[str]:
+    records = known_world.get(key, [])
+    if not isinstance(records, list):
+        return set()
+    return {
+        str(item["id"])
+        for item in records
+        if isinstance(item, dict) and item.get("id") is not None
+    }
+
+
+def _event_player_ids(event: dict[str, Any]) -> set[str]:
+    values = [event.get("playerId"), event.get("actorId")]
+    actor_ids = event.get("actorIds")
+    if isinstance(actor_ids, list):
+        values.extend(actor_ids)
+    return {str(value) for value in values if value is not None}
+
+
+def _filter_world_history(
+    history: Any,
+    player_id: str | None,
+    known_world: dict[str, Any],
+) -> list[dict[str, Any]]:
+    if not isinstance(history, list):
+        return []
+    known_ids = (
+        _history_ids(known_world, "locations")
+        | _history_ids(known_world, "settlements")
+        | _history_ids(known_world, "factions")
+    )
+    visible = []
+    for event in history:
+        if not isinstance(event, dict):
+            continue
+        visibility = event.get("visibility", "internal")
+        if (
+            visibility == "public"
+            or (
+                visibility == "internal"
+                and event.get("description") == PUBLIC_HISTORY_OPENING
+            )
+        ):
+            visible.append(copy.deepcopy(event))
+            continue
+        if visibility == "private" and player_id is not None:
+            attributed_players = _event_player_ids(event)
+            if player_id in attributed_players:
+                visible.append(copy.deepcopy(event))
+            continue
+        if visibility == "known":
+            referenced_ids = {
+                str(event[key])
+                for key in ("locationId", "settlementId", "factionId")
+                if event.get(key) is not None
+            }
+            if referenced_ids & known_ids:
+                visible.append(copy.deepcopy(event))
+    retained = visible[-50:]
+    retained_ids = {
+        str(event.get("eventId"))
+        for event in retained
+        if event.get("eventId") is not None
+    }
+    for event in retained:
+        for relation in ("causes", "effects"):
+            links = event.get(relation)
+            if isinstance(links, list):
+                event[relation] = [
+                    link for link in links if str(link) in retained_ids
+                ]
+    return retained
+
+
+def _redact_client_events(
+    events: Any,
+    player_id: str | None,
+) -> list[dict[str, Any]]:
+    if not isinstance(events, list):
+        return []
+
+    def redact(value: Any, *, is_owner: bool = False) -> Any:
+        if isinstance(value, dict):
+            result = {}
+            for key, item in value.items():
+                if key in PRIVATE_PLAYER_FIELDS and not is_owner:
+                    continue
+                result[key] = redact(item, is_owner=is_owner)
+            return result
+        if isinstance(value, list):
+            return [redact(item, is_owner=is_owner) for item in value]
+        return copy.deepcopy(value)
+
+    safe_events = []
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        actors = _event_player_ids(event)
+        if actors and (player_id is None or not actors.issubset({player_id})):
+            continue
+        safe = redact(event, is_owner=bool(actors) and player_id in actors)
+        safe.pop("characterId", None)
+        safe.pop("cohortCharacterId", None)
+        safe_events.append(safe)
+    return safe_events
+
+
 def build_client_state(state: dict, recipient_slot: int | None) -> dict:
-    client_state = copy.deepcopy(state)
-    paused = state.get("pausedRun")
+    source_state = state if isinstance(state, dict) else {}
+    player_id = (
+        f"player_{recipient_slot}"
+        if recipient_slot in VALID_PLAYERS
+        else None
+    )
+    client_state = {
+        key: copy.deepcopy(source_state[key])
+        for key in CLIENT_ROOM_STATE_KEYS
+        if key in source_state
+    }
+    if not isinstance(client_state.get("chat"), list):
+        client_state["chat"] = []
+    if not isinstance(client_state.get("interactions"), list):
+        client_state["interactions"] = []
+    client_state.setdefault("occupied", {str(slot): False for slot in VALID_PLAYERS})
+    client_state.setdefault("roundNumber", 1)
+    client_state.setdefault("strategicPeriodDays", STRATEGIC_PERIOD_DAYS)
+    client_state["pendingDecisions"] = (
+        {
+            str(recipient_slot): copy.deepcopy(
+                source_state.get("pendingDecisions", {}).get(str(recipient_slot))
+            )
+        }
+        if player_id is not None
+        and isinstance(source_state.get("pendingDecisions"), dict)
+        and str(recipient_slot) in source_state["pendingDecisions"]
+        else {}
+    )
+    client_state["interactions"] = [
+        copy.deepcopy(item)
+        for item in client_state["interactions"]
+        if (
+            isinstance(item, dict)
+            and player_id is not None
+            and str(item.get("actor")) == str(recipient_slot)
+        )
+    ]
+    paused = source_state.get("pausedRun")
     if isinstance(paused, dict):
         server_time = datetime.now(timezone.utc).isoformat()
         client_state["worldPause"] = {
@@ -649,101 +870,188 @@ def build_client_state(state: dict, recipient_slot: int | None) -> dict:
             "day": int(paused.get("day", 1)),
             "slot": paused.get("slot"),
             "whoIsDeciding": sorted(_interrupted_slots(paused)),
-            "deadline": state.get("interruptDeadline"),
+            "deadline": source_state.get("interruptDeadline"),
             "serverTime": server_time,
         }
     else:
         client_state.pop("worldPause", None)
-    client_state.pop("pausedRun", None)
-    client_state.pop("interruptChoices", None)
-    client_state.pop("interruptDeadline", None)
-    players = client_state.get("players", {})
-    for slot, player in players.items():
-        if recipient_slot is not None and int(slot) == recipient_slot:
-            continue
-        facts = player.get("facts", {})
+    world_source = source_state.get("world_state")
+    world_source = world_source if isinstance(world_source, dict) else {}
+    world = {
+        key: copy.deepcopy(world_source[key])
+        for key in CLIENT_WORLD_STATE_KEYS
+        if key in world_source
+    }
+    for slot in VALID_PLAYERS:
+        slot_key = str(slot)
+        source_players = source_state.get("players")
+        source_players = source_players if isinstance(source_players, dict) else {}
+        raw_player = source_players.get(slot_key, {})
+        raw_player = raw_player if isinstance(raw_player, dict) else {}
+        source_world_players = world_source.get("players")
+        source_world_players = (
+            source_world_players
+            if isinstance(source_world_players, list)
+            else []
+        )
         world_player = next(
-            (item for item in client_state.get("world_state", {}).get("players", [])
-             if item.get("id") == f"player_{slot}"),
+            (
+                item for item in source_world_players
+                if isinstance(item, dict) and item.get("id") == f"player_{slot}"
+            ),
             {},
         )
-        players[slot] = {
-            "facts": {"name": facts.get("name", f"Survivor {slot}")},
-            "status": "alive" if world_player.get("alive", True) else "dead",
-        }
+        if player_id == f"player_{slot}":
+            own_player = copy.deepcopy(raw_player)
+            facts = own_player.get("facts")
+            if not isinstance(facts, dict):
+                facts = {}
+            own_player["facts"] = facts
+            facts.setdefault("name", raw_player.get("displayName") or f"Survivor {slot}")
+            facts.setdefault("location", "Unknown shelter")
+            facts.setdefault("population", 1)
+            facts.setdefault("survivalScore", 0)
+            facts.setdefault("ethicsScore", 0)
+            facts.setdefault("spawnLocationId", None)
+            facts.setdefault("nearbyLocationIds", [])
+            facts.setdefault("knownNearbyLocations", [])
+            own_player.setdefault("threads", [])
+            own_player.setdefault("log", [])
+            own_player.setdefault("pendingEvents", [])
+            own_player.setdefault("entities", {"companions": [], "possessions": []})
+            own_player.setdefault("statusEffects", [])
+            client_state.setdefault("players", {})[slot_key] = own_player
+        else:
+            client_state.setdefault("players", {})[slot_key] = _client_player_stub(
+                slot,
+                bool(world_player.get("alive", True)),
+            )
 
-    world = client_state.get("world_state", {})
-    world.pop("foodEconomyVersion", None)
     farms = world.get("farms")
-    if isinstance(farms, list):
-        for farm in farms:
-            if isinstance(farm, dict):
-                farm.pop("yield_credit", None)
+    for farm in farms if isinstance(farms, list) else []:
+        if isinstance(farm, dict):
+            farm.pop("yield_credit", None)
     herds = world.get("herds")
-    if isinstance(herds, list):
-        for herd in herds:
-            if isinstance(herd, dict):
-                herd.pop("food_credit", None)
+    for herd in herds if isinstance(herds, list) else []:
+        if isinstance(herd, dict):
+            herd.pop("food_credit", None)
     city_layout = world.get("cityLayout")
     districts = city_layout.get("districts") if isinstance(city_layout, dict) else None
     if isinstance(districts, list):
         for district in districts:
             if isinstance(district, dict):
                 district.pop("wild_recovery_credit", None)
-    player_id = f"player_{recipient_slot}" if recipient_slot is not None else "player_1"
-    known_world = InformationLayer().get_player_known_world(
-        world,
-        player_id=player_id,
+    information_layer = InformationLayer()
+    known_world = (
+        information_layer.get_player_known_world(world_source, player_id=player_id)
+        if player_id is not None
+        else {"locations": [], "factions": [], "settlements": [], "rumors": [], "npcs": []}
     )
-    known_settlement_ids = {
-        str(settlement.get("id"))
-        for settlement in known_world.get("settlements", [])
-        if isinstance(settlement, dict)
-        and settlement.get("discoveryLevel") == "known"
-        and settlement.get("id") is not None
-    }
-    internal_events = world.get("internalEvents")
-    if isinstance(internal_events, list):
-        world["internalEvents"] = [
-            event
-            for event in internal_events
-            if not (
-                isinstance(event, dict)
-                and event.get("type") == "settlement_unrest_event"
-                and str(event.get("settlementId", "")) not in known_settlement_ids
-            )
-        ]
-    for event_collection_name in ("internalEvents", "activeEvents"):
-        event_collection = world.get(event_collection_name)
-        if isinstance(event_collection, list):
-            for event in event_collection:
-                if isinstance(event, dict):
-                    event.pop("characterId", None)
-                    event.pop("cohortCharacterId", None)
-    world.pop("cohorts", None)
-    world.pop("characters", None)
+    known_settlement_ids = _history_ids(known_world, "settlements")
+    safe_locations = []
+    safe_locations_by_id: dict[str, dict[str, Any]] = {}
+    visible_locations = (
+        information_layer.get_visible_state(world_source, player_id=player_id)
+        if player_id is not None
+        else {}
+    )
+    known_location_ids = _history_ids(known_world, "locations")
+    locations = world.get("locations")
+    for raw_location in locations if isinstance(locations, list) else []:
+        if not isinstance(raw_location, dict):
+            continue
+        location = raw_location
+        location_id = str(location.get("id", ""))
+        scoped = visible_locations.get(location.get("id"), {})
+        location["knownInformation"] = copy.deepcopy(
+            scoped.get("knownInformation", [])
+        )
+        location["visibleState"] = copy.deepcopy(
+            scoped.get("visibleState", {"status": "unknown"})
+        )
+        location["discovered"] = location_id in known_location_ids
+        safe_locations.append(location)
+        safe_locations_by_id[location_id] = location
+    world["locations"] = safe_locations
+    known_world["locations"] = [
+        copy.deepcopy(safe_locations_by_id[str(location.get("id"))])
+        for location in known_world.get("locations", [])
+        if isinstance(location, dict)
+        and str(location.get("id")) in safe_locations_by_id
+    ]
+    world["worldHistory"] = _filter_world_history(
+        world_source.get("worldHistory", []),
+        player_id,
+        known_world,
+    )
+    world["activeEvents"] = _redact_client_events(
+        world_source.get("activeEvents", []),
+        player_id,
+    )
+    world["internalEvents"] = [
+        event
+        for event in _redact_client_events(
+            world_source.get("internalEvents", []),
+            player_id,
+        )
+        if (
+            event.get("type") != "settlement_unrest_event"
+            or str(event.get("settlementId", "")) in known_settlement_ids
+        )
+    ]
+    world["discoveredInformation"] = []
+    world["rumors"] = copy.deepcopy(known_world.get("rumors", []))
+    world["factions"] = copy.deepcopy(known_world.get("factions", []))
+    world["settlements"] = copy.deepcopy(known_world.get("settlements", []))
+    world["npcs"] = copy.deepcopy(known_world.get("npcs", []))
     world_players = []
-    for player in world.get("players", []):
-        if recipient_slot is not None and player.get("id") == f"player_{recipient_slot}":
-            world_players.append(player)
+    world_player_records = world_source.get("players")
+    world_player_records = world_player_records if isinstance(world_player_records, list) else []
+    for slot in VALID_PLAYERS:
+        player_key = f"player_{slot}"
+        player = next(
+            (
+                item for item in world_player_records
+                if isinstance(item, dict) and item.get("id") == player_key
+            ),
+            None,
+        )
+        if player is None:
+            if player_id != player_key:
+                continue
+            player = {
+                "id": player_key,
+                "name": f"Survivor {slot}",
+                "location": "Unknown shelter",
+                "alive": True,
+                "statusEffects": [],
+                "entities": {"companions": [], "possessions": []},
+                "trustRelationships": {},
+            }
+        if player_id == player_key:
+            world_players.append(copy.deepcopy(player))
+        elif player_id is None:
+            world_players.append({
+                "id": player_key,
+                "name": f"Survivor {slot}",
+                "alive": player.get("alive", True),
+            })
         else:
             world_players.append({
-                "id": player.get("id"),
+                "id": player_key,
                 "name": player.get("name"),
                 "location": player.get("location"),
                 "alive": player.get("alive", True),
                 "currentActivity": player.get("currentActivity", "observing"),
             })
     world["players"] = world_players
-    world.pop("actualWorld", None)
-    world.pop("rumoredWorld", None)
-    world["factions"] = copy.deepcopy(known_world["factions"])
-    world["settlements"] = copy.deepcopy(known_world["settlements"])
+    world.pop("foodEconomyVersion", None)
+    world.pop("relationships", None)
     world["playerKnownWorld"] = known_world
     client_state["world_state"] = world
     pending_interrupt = (
-        _build_interrupt_prompt(state, recipient_slot)
-        if recipient_slot is not None
+        _build_interrupt_prompt(source_state, recipient_slot)
+        if player_id is not None and recipient_slot is not None
         else None
     )
     if pending_interrupt is not None:
@@ -1751,7 +2059,7 @@ Write the narrative first, then output exactly one fenced json block in the sche
 @app.post("/api/rooms")
 def api_create_room():
     code, state = create_room()
-    return {"code": code, "state": state}
+    return {"code": code, "state": build_client_state(state, None)}
 
 
 class SaveRoomRequest(BaseModel):
@@ -1774,7 +2082,11 @@ async def api_save_room(code: str, payload: SaveRoomRequest):
         "saved_at": state.get("meta", {}).get("saved_at") or "saved",
     })
     await save_room(room_code, state)
-    return {"code": room_code, "saved": True, "state": state}
+    return {
+        "code": room_code,
+        "saved": True,
+        "state": build_client_state(state, None),
+    }
 
 
 @app.get("/api/rooms/{code}/load", include_in_schema=False)
@@ -1783,7 +2095,11 @@ def api_load_room(code: str):
     state = get_room(room_code)
     if state is None:
         raise HTTPException(404, "Room not found")
-    return {"code": room_code, "saved": bool(state.get("meta", {}).get("saved", False)), "state": state}
+    return {
+        "code": room_code,
+        "saved": bool(state.get("meta", {}).get("saved", False)),
+        "state": build_client_state(state, None),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1858,8 +2174,8 @@ async def handle_claim_slot(room_code: str, websocket: WebSocket, msg: dict):
         state["occupied"][str(slot)] = True
         await save_room(room_code, state)
         manager.claim_slot(room_code, websocket, slot)
-        await websocket.send_json({"type": "slot_claimed", "slot": slot})
         await broadcast_state(room_code, state)
+        await websocket.send_json({"type": "slot_claimed", "slot": slot})
         prompt = _build_interrupt_prompt(state, slot)
         if prompt is not None:
             await websocket.send_json({
@@ -1884,9 +2200,11 @@ async def handle_chat(room_code: str, websocket: WebSocket, msg: dict):
         state["chat"] = state["chat"][-200:]  # cap history, this is a chat log not a database
         await save_room(room_code, state)
         await manager.broadcast(room_code, {"type": "chat", "entry": entry})
+        await broadcast_state(room_code, state)
 
 
 async def _maybe_start_round(room_code: str) -> None:
+    state_to_broadcast = None
     async with get_room_lock(room_code):
         if room_code in _round_processing or room_code in _resume_in_progress:
             return
@@ -1904,7 +2222,10 @@ async def _maybe_start_round(room_code: str) -> None:
         decisions = {slot: pending[str(slot)] for slot in claimed_slots}
         state["pendingDecisions"] = {}
         await save_room(room_code, state)
+        state_to_broadcast = copy.deepcopy(state)
 
+    if state_to_broadcast is not None:
+        await broadcast_state(room_code, state_to_broadcast)
     asyncio.create_task(_run_round(room_code, decisions))
 
 
@@ -1924,6 +2245,8 @@ async def _round_timeout(room_code: str, round_number: int) -> None:
                 "round": round_number,
             })
         await save_room(room_code, state)
+        state_to_broadcast = copy.deepcopy(state)
+    await broadcast_state(room_code, state_to_broadcast)
     await _maybe_start_round(room_code)
 
 
@@ -2141,8 +2464,8 @@ async def _complete_round(room_code: str) -> None:
         await manager.broadcast(room_code, {
             "type": "round_complete",
             "roundNumber": state["roundNumber"],
-            "state": state,
         })
+        await broadcast_state(room_code, state)
 
 
 async def _advance_policy_period(room_code: str) -> bool:
@@ -2447,15 +2770,19 @@ def _build_compact_encounter_prompt(
 def _append_interrupt_flow_log(record: dict[str, Any]) -> None:
     path = LOG_DIR / "interrupt_flow.log"
     timestamp = datetime.now(timezone.utc).isoformat()
+    room_code = record.get("room", "unknown")
+    line = json.dumps(
+        {
+            "timestamp": timestamp,
+            "room": room_code,
+            **record,
+        },
+        ensure_ascii=True,
+        separators=(",", ":"),
+    )
     with path.open("a", encoding="utf-8") as handle:
-        handle.write(
-            json.dumps(
-                {"timestamp": timestamp, **record},
-                ensure_ascii=True,
-                separators=(",", ":"),
-            )
-            + "\n"
-        )
+        handle.write(line + "\n")
+    print(line, flush=True)
 
 
 async def _send_player_entry_update(
@@ -3003,6 +3330,9 @@ async def handle_decision(room_code: str, websocket: WebSocket, msg: dict):
             return
 
     should_start = False
+    submitted_slots: list[int] = []
+    waiting_on: list[int] = []
+    state_to_broadcast = None
     async with get_room_lock(room_code):
         state = get_room(room_code)
         if state is None:
@@ -3025,13 +3355,11 @@ async def handle_decision(room_code: str, websocket: WebSocket, msg: dict):
         }
         claimed_slots = manager.claimed_slots(room_code)
         waiting_on = sorted(claimed_slots - {int(item) for item in pending})
-        await save_room(room_code, state)
-        await manager.broadcast(room_code, {
-            "type": "round_status",
-            "roundNumber": state.get("roundNumber", 1),
-            "waitingOn": waiting_on,
-            "pendingDecisions": pending,
-        })
+        submitted_slots = sorted(
+            int(item)
+            for item in pending
+            if str(item).isdigit()
+        )
         should_start = bool(claimed_slots) and not waiting_on and room_code not in _round_processing
         if should_start:
             _round_processing.add(room_code)
@@ -3040,8 +3368,16 @@ async def handle_decision(room_code: str, websocket: WebSocket, msg: dict):
                 timeout_task.cancel()
             decisions = {item: pending[str(item)] for item in claimed_slots}
             state["pendingDecisions"] = {}
-            await save_room(room_code, state)
+        await save_room(room_code, state)
+        state_to_broadcast = copy.deepcopy(state)
 
+    await broadcast_state(room_code, state_to_broadcast)
+    await manager.broadcast(room_code, {
+        "type": "round_status",
+        "roundNumber": state_to_broadcast.get("roundNumber", 1),
+        "waitingOn": waiting_on,
+        "submitted": submitted_slots,
+    })
     if should_start:
         asyncio.create_task(_run_round(room_code, decisions))
     elif room_code not in _round_timeout_tasks and room_code not in _round_processing:
@@ -3133,6 +3469,13 @@ async def _process_decision(room_code: str, websocket: WebSocket, msg: dict):
         fallback_used = True
         fallback_reason = parse_error or "AI parse did not produce a usable action."
 
+    if exception_raw_response:
+        append_debug_log(json.dumps({
+            "event": "player_command_parse_error",
+            "room": room_code,
+            "slot": slot,
+            "provider_response": exception_raw_response,
+        }, ensure_ascii=False, separators=(",", ":")))
     _log_player_command_parse(
         room_code,
         slot,
@@ -3255,9 +3598,15 @@ async def _process_decision(room_code: str, websocket: WebSocket, msg: dict):
         if unknown_note:
             player_state["log"].append({"role": "system", "text": unknown_note})
         if exception_raw_response:
-            player_state["log"].append({"role": "system", "text": f"RAW_LLM_RESPONSE: {exception_raw_response}"})
-        if fallback_used:
-            player_state["log"].append({"role": "system", "text": "AI parse didn't match the expected action schema; using a generic policy fallback."})
+            player_state["log"].append({
+                "role": "system",
+                "text": "The action parser was unavailable this turn. A fallback action was applied.",
+            })
+        elif fallback_used:
+            player_state["log"].append({
+                "role": "system",
+                "text": "The action parser could not interpret that request. A fallback action was applied.",
+            })
 
         world_state = WorldState.from_room_state(state)
         previous_day = world_state.currentDay
@@ -3287,11 +3636,7 @@ async def _process_decision(room_code: str, websocket: WebSocket, msg: dict):
             if narration_error is not None:
                 player_state["log"].append({
                     "role": "system",
-                    "text": "AI narration failed after retry; using deterministic fallback.",
-                })
-                player_state["log"].append({
-                    "role": "system",
-                    "text": "Your stats didn't update this turn — the narrator was unavailable. Try your action again.",
+                    "text": "The narrator was unavailable this turn. Your action was applied; see your stats and the period summary.",
                 })
 
         player_state["log"].append({

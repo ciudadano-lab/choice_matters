@@ -1908,6 +1908,8 @@ class WorldTick:
                         "description": f"{faction.get('name', faction.get('id', 'Faction'))} performed {action}.",
                         "day": world.currentDay,
                         "timestamp": world.currentDay,
+                        "visibility": "known",
+                        "factionId": faction.get("id"),
                     })
         if monthly_due:
             self._update_faction_stances(world, event_queue)

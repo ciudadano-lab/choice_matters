@@ -202,7 +202,7 @@
   .log-scroll{ max-height:360px; overflow-y:auto; margin-bottom:12px; padding-right:4px; }
   .entry{ margin-bottom:14px; }
   .entry .role{ font-family:'JetBrains Mono',monospace; font-size:0.7rem; text-transform:uppercase; color:#ad9c8f; margin-bottom:3px; }
-  .entry .bubble{ background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.10); border-radius:12px; padding:10px 14px; display:inline-block; color:#f6ebdc; }
+  .entry .bubble{ background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.10); border-radius:12px; padding:10px 14px; display:inline-block; color:#f6ebdc; white-space:pre-wrap; overflow-wrap:anywhere; max-width:100%; }
   .entry.system .bubble{ font-style:italic; color:#c4b9a7; font-size:0.85rem; }
   .composer{ display:flex; gap:8px; }
   textarea{ flex:1; font-family:'Spectral',serif; padding:12px; border:1px solid rgba(255,255,255,0.10); border-radius:12px; resize:vertical; min-height:46px; background:rgba(255,255,255,0.08); color:#fff; }
@@ -875,14 +875,16 @@ function renderStats(){
     <div class="stat-chip">ETHICS <b>${Number(f.ethicsScore ?? 0).toFixed(1)}</b></div>
   `;
   const resources = roomState?.world_state?.resources || {};
-  const group = worldPlayers.filter(player => player.alive !== false);
-  const averageHealth = group.length ? Math.round(group.reduce((sum, player) => sum + Number(player.health ?? 0), 0) / group.length) : 0;
-  const averageStress = group.length ? Math.round(group.reduce((sum, player) => sum + Number(player.stress ?? 0), 0) / group.length) : 0;
-  const activeEffects = group.reduce((sum, player) => sum + (Array.isArray(player.statusEffects) ? player.statusEffects.length : 0), 0);
-  const condition = averageHealth < 35 ? "Critical" : averageHealth < 70 ? "Strained" : "Holding";
+  // Show only this survivor's own stats. The server hides other survivors'
+  // health and stress, so averaging over all players counted hidden values as 0.
+  const hasOwnStats = actor && actor.health !== undefined && actor.health !== null;
+  const health = hasOwnStats ? Math.round(Number(actor.health)) : null;
+  const stress = actor && actor.stress !== undefined && actor.stress !== null ? Math.round(Number(actor.stress)) : null;
+  const activeEffects = Array.isArray(actor.statusEffects) ? actor.statusEffects.length : 0;
+  const condition = health === null ? "Unknown" : health < 35 ? "Critical" : health < 70 ? "Strained" : "Holding";
   document.getElementById("conditionGrid").innerHTML = `
-    <div class="condition-panel"><h3>Group condition</h3><p>${condition} · average health ${averageHealth}</p></div>
-    <div class="condition-panel"><h3>Pressure</h3><p>Average stress ${averageStress} · ${activeEffects} active condition${activeEffects === 1 ? "" : "s"}</p></div>`;
+    <div class="condition-panel"><h3>Your condition</h3><p>${condition} · health ${health === null ? "?" : health}</p></div>
+    <div class="condition-panel"><h3>Pressure</h3><p>Stress ${stress === null ? "?" : stress} · ${activeEffects} active condition${activeEffects === 1 ? "" : "s"}</p></div>`;
   document.getElementById("resourcesRow").innerHTML = ["food", "water", "medical_supplies"].map(resource =>
     `<div class="stat-chip">${resource.replaceAll("_", " ").toUpperCase()} <b>${Number(resources[resource] ?? 0)}</b></div>`
   ).join("");

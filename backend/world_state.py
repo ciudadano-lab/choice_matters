@@ -1847,7 +1847,11 @@ def generate_initial_world_state(
         activeEvents=[],
         discoveredInformation=[],
         rumors=[{"source": "local", "text": "A hospital and school are marked on an old map."}],
-        worldHistory=normalize_world_history([{"day": 1, "summary": "The city has collapsed into a fractured survival zone."}]),
+        worldHistory=normalize_world_history([{
+            "day": 1,
+            "summary": "The city has collapsed into a fractured survival zone.",
+            "visibility": "public",
+        }]),
         relationships=[],
     )
     if rules == "current":
@@ -1981,6 +1985,18 @@ def normalize_world_history(history: list[dict[str, Any]] | None) -> list[dict[s
             "description": str(description),
             "causes": [],
             "effects": [],
+            **{
+                key: copy.deepcopy(entry[key])
+                for key in (
+                    "visibility",
+                    "playerId",
+                    "actorIds",
+                    "locationId",
+                    "settlementId",
+                    "factionId",
+                )
+                if key in entry
+            },
         })
     return normalized
 
@@ -1995,6 +2011,18 @@ def append_world_history_event(world_state: "WorldState" | dict[str, Any], paylo
         "description": payload.get("description", payload.get("summary", "World event")),
         "causes": copy.deepcopy(payload.get("causes", [])),
         "effects": copy.deepcopy(payload.get("effects", [])),
+        "visibility": payload.get("visibility", "internal"),
+        **{
+            key: copy.deepcopy(payload[key])
+            for key in (
+                "playerId",
+                "actorIds",
+                "locationId",
+                "settlementId",
+                "factionId",
+            )
+            if key in payload
+        },
     }
 
     history.append(event)
