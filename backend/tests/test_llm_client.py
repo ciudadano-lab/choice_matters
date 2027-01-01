@@ -38,13 +38,13 @@ def gemini_response(text="Generated narration", finish_reason="STOP", usage=None
     })
 
 
-def groq_response(text="ok", status=200):
+def groq_response(text="ok", status=200, finish_reason="stop"):
     if status != 200:
         return FakeResponse(status, {"error": {"message": "provider failure"}})
     return FakeResponse(200, {
         "choices": [{
             "message": {"content": text},
-            "finish_reason": "stop",
+            "finish_reason": finish_reason,
         }],
         "usage": {
             "prompt_tokens": 9,
@@ -176,6 +176,49 @@ def test_timeout_retries_once_for_groq(monkeypatch):
 
     assert result == '{"action": "wait"}'
     assert len(client.calls) == 2
+
+
+@pytest.mark.parametrize("purpose", ["parse", "summary"])
+def test_groq_length_finish_reason_raises_truncated(monkeypatch, purpose):
+    records = []
+    monkeypatch.setattr(llm_client, "_debug_logger", records.append)
+    client = SequenceClient([
+        groq_response("partial response", finish_reason="length"),
+    ])
+    patch_client(monkeypatch, client)
+
+    with pytest.raises(llm_client.NarratorError) as raised:
+        asyncio.run(
+            llm_client.call_narrator(
+                "prompt",
+                "input",
+                purpose=purpose,
+                room_code="TRUNCATED",
+            )
+        )
+
+    assert raised.value.kind == "truncated"
+    assert raised.value.finish_reason == "length"
+    assert len(client.calls) == 1
+    event = json.loads(records[0])
+    assert event["finish_reason"] == "length"
+    assert event["error_kind"] == "truncated"
+
+
+def test_http_client_uses_40_second_timeout(monkeypatch):
+    client = SequenceClient([groq_response()])
+    received = {}
+    monkeypatch.setattr(
+        "llm_client.httpx.AsyncClient",
+        lambda **kwargs: received.update(kwargs) or client,
+    )
+
+    result = asyncio.run(
+        llm_client.call_narrator("prompt", "input", purpose="parse")
+    )
+
+    assert result == "ok"
+    assert received["timeout"] == 40
 
 
 def test_max_tokens_retries_once_with_increased_output_limit(monkeypatch):

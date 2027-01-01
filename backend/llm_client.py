@@ -21,6 +21,7 @@ GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:ge
 
 MAX_HTTP_ATTEMPTS = 2
 RETRY_DELAY_SECONDS = 0.25
+HTTP_TIMEOUT_SECONDS = 40
 GEMINI_NARRATION_MAX_OUTPUT_TOKENS = 8000
 GEMINI_RETRY_MAX_OUTPUT_TOKENS = 16000
 
@@ -275,7 +276,7 @@ async def call_narrator(
         }
         semaphore = _PARSE_SEMAPHORE
 
-    async with httpx.AsyncClient(timeout=60) as client:
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_SECONDS) as client:
         for attempt in range(1, MAX_HTTP_ATTEMPTS + 1):
             retry_delay = False
             started = time.perf_counter()
@@ -580,6 +581,32 @@ async def call_narrator(
                 else None
             )
             finish_reason = choice.get("finish_reason") if choice else None
+            if finish_reason != "stop":
+                error_kind = (
+                    "truncated"
+                    if finish_reason == "length"
+                    else "finish_reason"
+                )
+                _log_call(
+                    room_code=room_code,
+                    purpose=purpose,
+                    provider=provider,
+                    model=model_name,
+                    http_status=status_code,
+                    attempt=attempt,
+                    started=started,
+                    finish_reason=finish_reason,
+                    usage=usage,
+                    error_kind=error_kind,
+                )
+                raise NarratorError(
+                    error_kind,
+                    purpose,
+                    provider_name,
+                    model_name,
+                    status_code=status_code,
+                    finish_reason=finish_reason,
+                )
             message = choice.get("message") if choice else None
             text = message.get("content") if isinstance(message, dict) else None
             if not isinstance(text, str) or not text.strip():
