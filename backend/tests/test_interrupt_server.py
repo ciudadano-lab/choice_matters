@@ -824,7 +824,13 @@ def test_failed_narration_keeps_fallback_entry_unchanged(monkeypatch):
 
     async def fail(*_args, **_kwargs):
         calls.append(True)
-        raise RuntimeError("narrator unavailable")
+        raise main.NarratorError(
+            "server",
+            "narration",
+            "Gemini",
+            "test-model",
+            status_code=503,
+        )
 
     monkeypatch.setattr(main, "call_narrator", fail)
 
@@ -838,7 +844,7 @@ def test_failed_narration_keeps_fallback_entry_unchanged(monkeypatch):
         )
     )
 
-    assert len(calls) == 2
+    assert len(calls) == 1
     assert after["players"]["1"]["log"][-1] == fallback
 
 
@@ -868,6 +874,7 @@ def test_narration_finishing_after_room_removal_does_not_write(monkeypatch):
             records,
         )
     )
+
     assert after["players"]["1"]["log"][-1] == fallback
     assert updates == []
 

@@ -41,7 +41,12 @@ from game_data import (
 )
 from information_layer import InformationLayer
 from location_lookup import resolve_location_id
-from llm_client import call_narrator
+from llm_client import (
+    NarratorError,
+    call_narrator,
+    set_debug_logger,
+    track_request_counts,
+)
 from narrator import narrate_simulation_result
 from relationships import RelationshipSystem
 from rooms_store import (
@@ -114,6 +119,9 @@ def append_debug_log(message: str) -> None:
             print(formatted, flush=True)
 
 
+set_debug_logger(append_debug_log)
+
+
 def _apply_live_action(
     engine: SimulationEngine,
     world_state: Any,
@@ -152,7 +160,7 @@ def _log_player_command_parse(
         "room": room_code,
         "slot": slot,
         "player_text": player_text,
-        "raw_llm_output": raw_llm_output,
+        "raw_llm_output": raw_llm_output if not fallback_used else None,
         "action_used": {
             "actionId": action.actionId,
             "actionType": action.actionType,
@@ -1113,20 +1121,67 @@ def _resolved_target_slot(action: StructuredAction, explicit_target_slot: int | 
     return target_slot if target_slot in VALID_PLAYERS else None
 
 
-def parse_reply(raw_text: str):
-    match = re.search(r"```(?:json|JSON)?\s*([\s\S]*?)```", raw_text)
-    if not match:
-        match = re.search(r"```\s*([\s\S]*?)```", raw_text)
-    if not match:
-        return raw_text.strip(), None
+def _log_reply_parse_failure(raw_text: str, room_code: str | None, reason: str) -> None:
+    append_debug_log(json.dumps({
+        "event": "narration_payload_parse_failure",
+        "room": room_code or "unknown",
+        "reason": reason,
+        "preview": raw_text[:300],
+    }, ensure_ascii=False, separators=(",", ":")))
 
-    narrative = raw_text[: match.start()].strip()
-    body = match.group(1).strip()
-    try:
-        payload = json.loads(body)
-    except json.JSONDecodeError:
-        payload = None
-    return narrative, payload
+
+def parse_reply(raw_text: str, *, room_code: str | None = None):
+    opening = re.search(r"```(?:json)?[ \t]*(?:\r?\n)?", raw_text, re.IGNORECASE)
+    if opening:
+        closing = re.search(
+            r"(?m)^[ \t]*```[ \t]*$",
+            raw_text[opening.end():],
+        )
+        narrative = raw_text[: opening.start()].strip()
+        if closing is None:
+            _log_reply_parse_failure(raw_text, room_code, "unclosed_fence")
+            return narrative, None
+        closing_start = opening.end() + closing.start()
+        body = raw_text[opening.end():closing_start].strip()
+        try:
+            payload = json.loads(body)
+        except json.JSONDecodeError:
+            _log_reply_parse_failure(raw_text, room_code, "invalid_fenced_json")
+            return narrative, None
+        return narrative, payload
+
+    block_start = re.search(r"(?m)^[ \t]*\{", raw_text)
+    if block_start is None:
+        state_keys = (
+            "actionId",
+            "actionType",
+            "actor",
+            "facts_delta",
+            "parameters",
+            "storySummary",
+            "target",
+            "threads",
+        )
+        key_pattern = re.compile(
+            r'\{\s*"(?:' + "|".join(re.escape(key) for key in state_keys) + r')"\s*:',
+            re.IGNORECASE,
+        )
+        block_start = key_pattern.search(raw_text)
+    if block_start:
+        start = raw_text.find("{", block_start.start(), block_start.end())
+        narrative = raw_text[:start].strip()
+        try:
+            payload, end = json.JSONDecoder().raw_decode(raw_text, start)
+        except json.JSONDecodeError:
+            _log_reply_parse_failure(raw_text, room_code, "unclosed_or_invalid_json")
+            return narrative, None
+        trailing = raw_text[end:].strip()
+        if not trailing:
+            return narrative, payload
+        if narrative and isinstance(payload, dict):
+            return narrative, payload
+
+    return raw_text.strip(), None
 
 
 # Numeric facts are true deltas (increments) per the SHARED_RULES schema —
@@ -1701,10 +1756,12 @@ def _extract_json_object(raw_text: str) -> Any:
     return None
 
 
-def _parse_json_payload(raw_text: str) -> Any:
-    _, payload = parse_reply(raw_text)
+def _parse_json_payload(raw_text: str, *, room_code: str | None = None) -> Any:
+    narrative, payload = parse_reply(raw_text, room_code=room_code)
     if payload is not None:
         return payload
+    if narrative != raw_text.strip():
+        return None
     payload = _extract_json_object(raw_text)
     if payload is not None:
         return payload
@@ -1733,6 +1790,7 @@ async def _parse_action_with_llm(
         room_state: dict[str, Any],
         user_text: str,
         interaction_target: int | None = None,
+        room_code: str | None = None,
 ) -> tuple[StructuredAction | None, str | None, str | None, str, str | None]:
         prompt = _build_ai_action_parse_prompt(
             player_num,
@@ -1742,16 +1800,19 @@ async def _parse_action_with_llm(
             interaction_target=interaction_target,
         )
         try:
-            raw_response = await call_narrator(prompt, "", purpose="parse")
-        except RuntimeError as error:
+            call_options = {"purpose": "parse"}
+            if room_code is not None:
+                call_options["room_code"] = room_code
+            raw_response = await call_narrator(prompt, "", **call_options)
+        except NarratorError as error:
             return (
                 None,
                 str(error),
-                getattr(error, "raw_response", None),
+                None,
                 "grounded",
-                getattr(error, "raw_response", None),
+                None,
             )
-        payload = _parse_json_payload(raw_response)
+        payload = _parse_json_payload(raw_response, room_code=room_code)
         feasibility = _resolve_payload_feasibility(payload, user_text)
         action, parse_error = _build_action_from_payload(
             payload,
@@ -2969,36 +3030,30 @@ async def _narrate_resolved_encounters(
             asyncio.get_running_loop().time()
             + INTERRUPT_NARRATION_TIMEOUT_SECONDS
         )
-        for attempt in range(2):
-            remaining = deadline - asyncio.get_running_loop().time()
+        remaining = deadline - asyncio.get_running_loop().time()
+        try:
             if remaining <= 0:
-                call_status = "timeout"
-                error_text = "narration exceeded the 20-second wall-clock limit"
-                break
-            try:
-                raw_narrative = await asyncio.wait_for(
-                    call_narrator(prompt, "", purpose="narration"),
-                    timeout=remaining,
-                )
-                if raw_narrative.strip().startswith("Fallback mode:"):
-                    call_status = "provider_fallback"
-                    raw_narrative = None
-                else:
-                    call_status = "returned"
-                if raw_narrative:
-                    break
-            except asyncio.TimeoutError:
-                call_status = "timeout"
-                error_text = "narration exceeded the 20-second wall-clock limit"
-            except RuntimeError as error:
-                call_status = "error"
-                error_text = str(error)
-            if attempt == 1 or call_status == "provider_fallback":
-                break
+                raise asyncio.TimeoutError
+            raw_narrative = await asyncio.wait_for(
+                call_narrator(
+                    prompt,
+                    "",
+                    purpose="narration",
+                    room_code=room_code,
+                ),
+                timeout=remaining,
+            )
+            call_status = "returned"
+        except asyncio.TimeoutError:
+            call_status = "timeout"
+            error_text = "narration exceeded the 20-second wall-clock limit"
+        except NarratorError as error:
+            call_status = error.kind
+            error_text = str(error)
 
         updates: dict[str, str] = {}
         if raw_narrative:
-            narrative_text, payload = parse_reply(raw_narrative)
+            narrative_text, payload = parse_reply(raw_narrative, room_code=room_code)
             response_payload = payload
             if response_payload is None:
                 try:
@@ -3386,6 +3441,46 @@ async def handle_decision(room_code: str, websocket: WebSocket, msg: dict):
 
 
 async def _process_decision(room_code: str, websocket: WebSocket, msg: dict):
+    stage_timings: dict[str, float] = {
+        "parse": 0.0,
+        "engine": 0.0,
+        "narration": 0.0,
+        "summary": 0.0,
+    }
+    turn_started = time.perf_counter()
+    slot = manager.slot_for(room_code, websocket)
+    with track_request_counts() as request_counts:
+        try:
+            return await _process_decision_turn(
+                room_code,
+                websocket,
+                msg,
+                stage_timings,
+            )
+        finally:
+            append_debug_log(json.dumps({
+                "event": "player_turn_llm_usage",
+                "room": room_code,
+                "slot": slot,
+                "duration_ms": round(
+                    (time.perf_counter() - turn_started) * 1000,
+                    3,
+                ),
+                "stage_timings_ms": stage_timings,
+                "requests_by_purpose": {
+                    purpose: request_counts.get(purpose, 0)
+                    for purpose in ("parse", "narration", "summary")
+                },
+                "requests_total": sum(request_counts.values()),
+            }, separators=(",", ":"), ensure_ascii=False))
+
+
+async def _process_decision_turn(
+    room_code: str,
+    websocket: WebSocket,
+    msg: dict,
+    stage_timings: dict[str, float],
+):
     slot = manager.slot_for(room_code, websocket)
     text = (msg.get("text") or "").strip()
     player_text = msg.get("original_text", msg.get("text") or "")
@@ -3421,6 +3516,7 @@ async def _process_decision(room_code: str, websocket: WebSocket, msg: dict):
     raw_parse_response = None
     exception_raw_response = None
     parse_feasibility = "grounded"
+    parse_started = time.perf_counter()
     if text.casefold() == "wait and observe":
         action = StructuredAction(
             actionId=f"wait-and-observe-{slot}-{snapshot.get('roundNumber', 1)}",
@@ -3448,7 +3544,12 @@ async def _process_decision(room_code: str, websocket: WebSocket, msg: dict):
             snapshot,
             text,
             interaction_target=target_slot,
+            room_code=room_code,
         )
+    stage_timings["parse"] = round(
+        (time.perf_counter() - parse_started) * 1000,
+        3,
+    )
 
     fallback_used = False
     fallback_reason = None
@@ -3489,6 +3590,7 @@ async def _process_decision(room_code: str, websocket: WebSocket, msg: dict):
 
     summary_text = None
     next_turn = int(snapshot_player.get("turnCount", 0)) + 1
+    summary_started = time.perf_counter()
     if next_turn % 10 == 0 and snapshot_player.get("recap"):
         summary_prompt = build_story_summary_prompt(
             slot,
@@ -3496,11 +3598,26 @@ async def _process_decision(room_code: str, websocket: WebSocket, msg: dict):
             snapshot_player["recap"][:-6] or snapshot_player["recap"],
         )
         try:
-            candidate_summary = await call_narrator(summary_prompt, "", purpose="summary")
-            if candidate_summary and not candidate_summary.lower().startswith("fallback mode:"):
+            candidate_summary = await call_narrator(
+                summary_prompt,
+                "",
+                purpose="summary",
+                room_code=room_code,
+            )
+            if candidate_summary:
                 summary_text = candidate_summary.strip()
-        except RuntimeError as exc:
-            append_debug_log(f"Story summary error for room={room_code} slot={slot}: {exc}")
+        except NarratorError as exc:
+            append_debug_log(json.dumps({
+                "event": "story_summary_error",
+                "room": room_code,
+                "slot": slot,
+                "kind": exc.kind,
+                "status_code": exc.status_code,
+            }, separators=(",", ":")))
+    stage_timings["summary"] = round(
+        (time.perf_counter() - summary_started) * 1000,
+        3,
+    )
 
     narration_room_state = snapshot
     if summary_text:
@@ -3508,6 +3625,7 @@ async def _process_decision(room_code: str, websocket: WebSocket, msg: dict):
         narration_room_state["players"][str(slot)]["storySummary"] = summary_text
         narration_room_state["worldEra"] = summary_text
 
+    engine_started = time.perf_counter()
     preview_engine = SimulationEngine(seed=_seed_from_code(room_code))
     preview_result = _apply_live_action(preview_engine, snapshot_world, action)
     preview_engine.apply_rest_recovery(preview_result, action.actor)
@@ -3545,6 +3663,10 @@ async def _process_decision(room_code: str, websocket: WebSocket, msg: dict):
                 if event.get("type") in {"faction_action", "food_shortage", "tick"}
             ],
         ]
+    stage_timings["engine"] = round(
+        (time.perf_counter() - engine_started) * 1000,
+        3,
+    )
     ai_narration_prompt = _build_ai_narration_prompt(
         slot, narration_room_state, action, preview_result, text, interaction_target=target_slot
     )
@@ -3552,22 +3674,37 @@ async def _process_decision(room_code: str, websocket: WebSocket, msg: dict):
     narrative = None
     narration_payload = None
     narration_error = None
-    for attempt in range(2):
-        try:
-            raw_narrative = await call_narrator(ai_narration_prompt, "", purpose="narration")
-            narrative, narration_payload = parse_reply(raw_narrative)
-            if not narrative:
-                narrative = raw_narrative.strip()
-            break
-        except RuntimeError as exc:
-            narrative = None
-            narration_payload = None
-            narration_error = exc
-            if attempt == 0:
-                await asyncio.sleep(1)
+    narration_started = time.perf_counter()
+    try:
+        raw_narrative = await call_narrator(
+            ai_narration_prompt,
+            "",
+            purpose="narration",
+            room_code=room_code,
+        )
+        narrative, narration_payload = parse_reply(
+            raw_narrative,
+            room_code=room_code,
+        )
+    except NarratorError as exc:
+        narration = None
+        narration_payload = None
+        narration_error = exc
+    stage_timings["narration"] = round(
+        (time.perf_counter() - narration_started) * 1000,
+        3,
+    )
 
     if narration_error is not None and not narrative:
-        append_debug_log(f"AI narration error for room={room_code} slot={slot}: {narration_error}")
+        append_debug_log(json.dumps({
+            "event": "narration_error",
+            "room": room_code,
+            "slot": slot,
+            "kind": narration_error.kind,
+            "status_code": narration_error.status_code,
+            "finish_reason": narration_error.finish_reason,
+        }, separators=(",", ":")))
+    narration_fallback_used = not bool(narrative)
 
     async with get_room_lock(room_code):
         state = get_room(room_code)
@@ -3608,6 +3745,7 @@ async def _process_decision(room_code: str, websocket: WebSocket, msg: dict):
                 "text": "The action parser could not interpret that request. A fallback action was applied.",
             })
 
+        actual_engine_started = time.perf_counter()
         world_state = WorldState.from_room_state(state)
         previous_day = world_state.currentDay
         engine = SimulationEngine(seed=_seed_from_code(room_code))
@@ -3633,11 +3771,10 @@ async def _process_decision(room_code: str, websocket: WebSocket, msg: dict):
                 "relationships": world_state.relationships,
             }
             narrative = narrate_simulation_result(world_state.to_dict(), action, result, player_known_info)
-            if narration_error is not None:
-                player_state["log"].append({
-                    "role": "system",
-                    "text": "The narrator was unavailable this turn. Your action was applied; see your stats and the period summary.",
-                })
+            player_state["log"].append({
+                "role": "system",
+                "text": "The narrator was unavailable this turn. Your action was applied; see your stats and the period summary.",
+            })
 
         player_state["log"].append({
             "role": "narrator",
@@ -3645,6 +3782,7 @@ async def _process_decision(room_code: str, websocket: WebSocket, msg: dict):
             "rejected": result.rejected,
             "rejectionReason": result.rejectionReason,
             "physicallyImpossible": result.physicallyImpossible,
+            "fallback": narration_fallback_used,
         })
         merge_state(state, slot, narration_payload)
 
@@ -3707,5 +3845,10 @@ async def _process_decision(room_code: str, websocket: WebSocket, msg: dict):
                 for event in notable_events:
                     room_player["log"].append({"role": "system", "text": f"[World] {event.get('summary')}"})
 
+        stage_timings["engine"] = round(
+            stage_timings["engine"]
+            + (time.perf_counter() - actual_engine_started) * 1000,
+            3,
+        )
         await save_room(room_code, state)
         await broadcast_state(room_code, state)

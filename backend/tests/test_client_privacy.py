@@ -430,7 +430,7 @@ def test_parse_provider_response_is_server_logged_not_sent_or_added_to_player_lo
     monkeypatch.setattr(main, "_seed_from_code", lambda _code: 929)
     monkeypatch.setattr(main, "_parse_action_with_llm", lambda *_args, **_kwargs: asyncio.sleep(
         0,
-        result=(None, "provider parse failed", None, "grounded", "RAW_PROVIDER_SENTINEL"),
+        result=(None, "provider parse failed", None, "grounded", None),
     ))
     logged = []
     monkeypatch.setattr(main, "append_debug_log", logged.append)
@@ -438,7 +438,14 @@ def test_parse_provider_response_is_server_logged_not_sent_or_added_to_player_lo
     monkeypatch.setattr(main, "_build_ai_narration_prompt", lambda *_args, **_kwargs: "compact prompt")
 
     async def narrator_error(*_args, **_kwargs):
-        raise RuntimeError("RAW_NARRATOR_EXCEPTION_SENTINEL")
+        raise main.NarratorError(
+            "blocked",
+            "narration",
+            "Gemini",
+            "test-model",
+            status_code=200,
+            finish_reason="SAFETY",
+        )
 
     monkeypatch.setattr(main, "call_narrator", narrator_error)
     monkeypatch.setattr(
@@ -485,8 +492,8 @@ def test_parse_provider_response_is_server_logged_not_sent_or_added_to_player_lo
         {"slot": 1, "text": "do something"},
     ))
 
-    assert "RAW_PROVIDER_SENTINEL" in "\n".join(logged)
-    assert "RAW_NARRATOR_EXCEPTION_SENTINEL" in "\n".join(logged)
+    assert "RAW_PROVIDER_SENTINEL" not in "\n".join(logged)
+    assert "RAW_NARRATOR_EXCEPTION_SENTINEL" not in "\n".join(logged)
     assert "RAW_PROVIDER_SENTINEL" not in _all_text(room["players"]["1"]["log"])
     assert "RAW_NARRATOR_EXCEPTION_SENTINEL" not in _all_text(room["players"]["1"]["log"])
     assert "RAW_PROVIDER_SENTINEL" not in _all_text(socket.messages)
@@ -504,6 +511,14 @@ def test_parse_provider_response_is_server_logged_not_sent_or_added_to_player_lo
     )
     assert all("try" not in line.casefold() for line in neutral)
     assert all("again" not in line.casefold() for line in neutral)
+    narrator_entries = [
+        entry
+        for entry in room["players"]["1"]["log"]
+        if entry.get("role") == "narrator"
+    ]
+    assert narrator_entries[-1]["fallback"] is True
+    assert "Fallback mode" not in _all_text(room["players"]["1"]["log"])
+    assert "Fallback mode" not in _all_text(socket.messages)
 
 
 def test_interrupt_flow_log_is_written_to_file_and_stdout(monkeypatch, tmp_path, capsys):

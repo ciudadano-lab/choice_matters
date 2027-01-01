@@ -146,3 +146,4 @@ Raw response: N/A
   }
 }
 
+[2027-01-01T12:05:36.914419+00:00] room=unknown {"event":"llm_http_call","room":"unknown","purpose":"parse","provider":"groq","model":"openai/gpt-oss-20b","http_status":200,"attempt":1,"duration_ms":773.202,"request_sent":true,"finish_reason":"stop","usage":{"prompt_tokens":1618,"completion_tokens":213,"total_tokens":1831}}

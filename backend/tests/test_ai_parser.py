@@ -222,7 +222,7 @@ def test_player_command_parse_log_is_one_json_line_with_complete_details(monkeyp
     assert len(log_lines) == 1
     record = json.loads(log_lines[0])
     assert record["player_text"] == "  barricade the door\nplease  "
-    assert record["raw_llm_output"] == '{"invalid":\n"json"}'
+    assert record["raw_llm_output"] is None
     assert record["action_used"]["actionType"] == "resource_policy"
     assert record["action_used"]["parameters"]["policy"]["focus"] == "barricade the door"
     assert record["fallback_used"] is True
@@ -844,6 +844,47 @@ def test_parse_reply_handles_fenced_json_without_language_tag():
     assert payload is not None
     assert payload["actionId"] == "test"
     assert payload["actionType"] == "travel"
+
+
+def test_parse_reply_strips_unclosed_and_invalid_json_blocks(monkeypatch):
+    log_lines = []
+    monkeypatch.setattr(main, "append_debug_log", log_lines.append)
+
+    unclosed = "The action proceeds.\n```json\n{\"facts_delta\": {\"day\": 2}"
+    narrative, payload = main.parse_reply(unclosed, room_code="REPLY")
+    assert narrative == "The action proceeds."
+    assert payload is None
+
+    malformed = (
+        "The action proceeds.\n"
+        "```json\n{\"facts_delta\": invalid}\n```"
+    )
+    narrative, payload = main.parse_reply(malformed, room_code="REPLY")
+    assert narrative == "The action proceeds."
+    assert payload is None
+    assert "facts_delta" not in narrative
+
+    events = [json.loads(line) for line in log_lines]
+    assert len(events) == 2
+    assert all(event["room"] == "REPLY" for event in events)
+    assert all(len(event["preview"]) <= 300 for event in events)
+
+
+def test_parse_reply_never_returns_unclosed_unfenced_json(monkeypatch):
+    monkeypatch.setattr(main, "append_debug_log", lambda _line: None)
+    raw = "A short story.\n{\"facts_delta\": {\"day\": 8}"
+
+    narrative, payload = main.parse_reply(raw, room_code="REPLY")
+
+    assert narrative == "A short story."
+    assert payload is None
+
+    narrative, payload = main.parse_reply(
+        'A short story. {"facts_delta": {"day":',
+        room_code="REPLY",
+    )
+    assert narrative == "A short story."
+    assert payload is None
 
 
 def test_parse_json_payload_handles_uppercase_json_fence_and_prose():
