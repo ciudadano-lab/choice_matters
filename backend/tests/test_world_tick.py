@@ -12,7 +12,12 @@ from simulation_engine import SimulationEngine, StructuredAction
 from game_data import TACTICAL_ACTION_TYPES
 from probability_config import TIME_SLOTS
 from world_state import WorldState
-from world_tick import WorldTick, WorldEventQueue
+from world_tick import (
+    PendingEncounter,
+    WorldTick,
+    WorldEventQueue,
+    _choose_tactical_option_for_stance,
+)
 
 
 TACTICAL_POLICY_CASES = [
@@ -218,6 +223,170 @@ def test_world_tick_autopilot_resolves_policy_days_and_rolls_up_period():
     ]
     assert all(action_type == "gather" for action_type in primary_actions)
     assert any(event["type"] == "strategic_period_outcome" for event in updated.activeEvents)
+
+
+def _round_stance_world(stamina=100):
+    return WorldState.from_dict({
+        "currentDay": 1,
+        "currentTime": "08:00",
+        "players": [{
+            "id": "player_1",
+            "health": 100,
+            "stamina": stamina,
+            "hunger": 25,
+            "stress": 10,
+            "location": "school",
+            "inventory": [],
+            "statusEffects": [],
+        }],
+        "locations": [{
+            "id": "school",
+            "name": "School",
+            "dangerLevel": 1,
+            "noise": 0,
+            "flags": {},
+        }],
+        "resources": {"food": 3, "water": 2},
+    })
+
+
+def _round_stance_pending(seed=17):
+    return PendingEncounter(
+        player_id="player_1",
+        action_id="stance-test",
+        action_type="search",
+        target="school",
+        parameters={},
+        day=1,
+        time="08:00",
+        seed=seed,
+        plan_quality=0.25,
+        encounter_step="encounter",
+        step_index=0,
+        roll_log=[{
+            "name": "encounter",
+            "kind": "encounter",
+            "triggered": True,
+        }],
+        is_ambient=False,
+        outcome_tier="success",
+        record_index=0,
+    )
+
+
+def test_stance_chooses_first_available_option_and_falls_through_requirements():
+    pending = _round_stance_pending().to_dict()
+    world = _round_stance_world(stamina=5)
+
+    assert _choose_tactical_option_for_stance(
+        pending,
+        world,
+        ["hide", "investigate"],
+    ) == "hide"
+    assert _choose_tactical_option_for_stance(
+        pending,
+        world,
+        ["ambush", "investigate"],
+    ) == "investigate"
+
+    world.players[0]["stamina"] = 1
+    assert _choose_tactical_option_for_stance(
+        pending,
+        world,
+        ["hide", "hold"],
+    ) == "hold"
+    assert _choose_tactical_option_for_stance(pending, world, []) == "hold"
+
+
+def test_stanced_period_is_noninteractive_and_records_resolved_encounters(monkeypatch):
+    world = _round_stance_world()
+    tick = WorldTick(seed=17, rules="current")
+    pending = _round_stance_pending()
+    emitted = False
+
+    def process_slot(current_world, _slot_name, _room_state):
+        nonlocal emitted
+        if emitted:
+            return current_world, [], []
+        emitted = True
+        return current_world, [{
+            "day": 1,
+            "slot": "day",
+            "slotTime": "08:00",
+            "playerId": "player_1",
+            "actionId": pending.action_id,
+            "actionType": pending.action_type,
+            "outcomeTier": "success",
+            "rollLog": pending.roll_log,
+            "interruptStep": "encounter",
+            "encounterOccurred": True,
+            "encounterOutcome": None,
+            "injuries": 0,
+        }], [pending]
+
+    monkeypatch.setattr(tick, "_process_policy_slot", process_slot)
+    updated = tick.advance_period(
+        world,
+        WorldEventQueue(),
+        hours=24,
+        stances={"player_1": ["hide"]},
+    )
+
+    assert updated.currentDay == 2
+    assert tick.last_period_outcome["periodDays"] == 1
+    assert tick.last_resolved_encounters[0]["chosenOption"] == "hide"
+    assert tick.last_resolved_encounters[0]["encounterOutcome"]["outcome"] in {
+        "evaded",
+        "close_call",
+        "hurt",
+        "serious",
+    }
+
+
+def test_stances_preserve_determinism_and_do_not_change_plan_quality():
+    def resolve_once():
+        tick = WorldTick(seed=17, rules="current")
+        records = [{"injuries": 0}]
+        tick._resolve_pending_encounters(
+            _round_stance_world(),
+            [_round_stance_pending()],
+            records,
+            {},
+            use_bot_policy=False,
+            stances={"player_1": ["hide"]},
+        )
+        return records, tick.last_resolved_encounters
+
+    assert resolve_once() == resolve_once()
+
+    world = _round_stance_world()
+    base_policy = {
+        "actionType": "resource_policy",
+        "focus": "search for supplies",
+        "commitmentDays": 1,
+        "planFeatures": {
+            "timing": "day",
+            "approach": "quiet",
+            "countermeasures": ["route"],
+            "hasFallback": True,
+        },
+    }
+    without_stance = SimulationEngine(seed=23).auto_resolve_policy_day(
+        world,
+        "player_1",
+        base_policy,
+        day_index=1,
+    )
+    with_stance = SimulationEngine(seed=23).auto_resolve_policy_day(
+        world,
+        "player_1",
+        {
+            **base_policy,
+            "encounterStance": {"options": ["fight"], "reason": "test"},
+        },
+        day_index=1,
+    )
+    assert with_stance.planQuality == without_stance.planQuality
 
 
 def test_world_tick_caps_retained_event_and_log_collections():

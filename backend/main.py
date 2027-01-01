@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from functools import lru_cache
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Mapping
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -42,6 +42,7 @@ from game_data import (
 from information_layer import InformationLayer
 from location_lookup import resolve_location_id
 from llm_client import (
+    GEMINI_MODEL,
     NarratorError,
     call_narrator,
     set_debug_logger,
@@ -72,10 +73,18 @@ from encounter_resolution import (
     get_default_tactical_option_id,
     preview_tactical_options,
 )
+from tactical_options import load_tactical_options
 
 load_backend_env()
 
 MAX_STRIPPED_CLAIM_LENGTH = 240
+INTERRUPTS_ENABLED = os.getenv("INTERRUPTS_ENABLED", "").strip().casefold() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+# The interactive encounter path is retained for a possible later return.
 logger = logging.getLogger(__name__)
 
 
@@ -190,6 +199,8 @@ init_db()
 
 
 async def recover_paused_period_timers() -> None:
+    if not INTERRUPTS_ENABLED:
+        return
     persisted_rooms = list_rooms()
     paused_room_codes = {
         room_code
@@ -336,6 +347,7 @@ def api_get_room(code: str):
 # resolve one at a time against consistent state.
 _room_locks: dict[str, asyncio.Lock] = {}
 _round_processing: set[str] = set()
+_round_narration_tasks: set[asyncio.Task] = set()
 _resume_in_progress: set[str] = set()
 _paused_rooms: set[str] = set()
 _round_timeout_tasks: dict[str, asyncio.Task] = {}
@@ -594,6 +606,8 @@ def _build_encounter_scene(
 
 
 def _build_interrupt_prompt(state: dict[str, Any], slot: int) -> dict[str, Any] | None:
+    if not INTERRUPTS_ENABLED:
+        return None
     paused = state.get("pausedRun")
     if not isinstance(paused, dict):
         return None
@@ -1188,8 +1202,10 @@ def parse_reply(raw_text: str, *, room_code: str | None = None):
 # the AI is told to send 0 / 0.0 for anything unchanged, which only makes
 # sense if these values get ADDED to the current fact, not used to replace
 # it outright.
-_ADDITIVE_FACT_KEYS = {"day", "population", "survivalScore", "ethicsScore"}
 _SCORE_KEYS = {"survivalScore", "ethicsScore"}
+_NARRATION_FACT_KEYS = {"survivalScore", "ethicsScore"}
+_ENGINE_OWNED_FACT_KEYS = {"day", "population"}
+_logged_unknown_fact_keys: set[str] = set()
 
 
 def merge_state(room_state: dict, player_num: int, payload: dict | None):
@@ -1197,22 +1213,30 @@ def merge_state(room_state: dict, player_num: int, payload: dict | None):
         return
     st = room_state["players"][str(player_num)]
     facts_delta = payload.get("facts_delta")
-    if facts_delta:
+    if isinstance(facts_delta, dict):
         for key, value in facts_delta.items():
-            if key in _ADDITIVE_FACT_KEYS and isinstance(value, (int, float)):
+            if key in _ENGINE_OWNED_FACT_KEYS:
+                continue
+            if key not in _NARRATION_FACT_KEYS:
+                key_name = (
+                    "".join(character if character.isprintable() else " " for character in key)
+                    if isinstance(key, str)
+                    else type(key).__name__
+                )
+                key_name = " ".join(key_name.split())[:100]
+                if key_name not in _logged_unknown_fact_keys:
+                    _logged_unknown_fact_keys.add(key_name)
+                    append_debug_log(json.dumps({
+                        "event": "ignored_narration_fact_key",
+                        "key": key_name,
+                    }, separators=(",", ":"), ensure_ascii=False))
+                continue
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
                 current = st["facts"].get(key, 0)
                 updated = current + value
                 if key in _SCORE_KEYS:
                     updated = max(0.0, min(10.0, updated))
-                elif key == "day":
-                    updated = max(1, int(updated))
-                elif key == "population":
-                    updated = max(0, int(updated))
                 st["facts"][key] = updated
-            else:
-                # Non-numeric or unrecognized fact keys (e.g. anything the
-                # AI adds beyond the known schema) are just set directly.
-                st["facts"][key] = value
     threads = payload.get("threads")
     if isinstance(threads, list):
         world = room_state.get("world_state", {})
@@ -1462,6 +1486,11 @@ def _build_ai_action_parse_prompt(player_num: int, actor_id: str, room_state: di
             "For membership actions, target a known settlement by its listed id "
             "or name; otherwise use only the available location ids."
         )
+    stance_options = "; ".join(
+        f"{option.id}: {option.label}"
+        for option in load_tactical_options().options
+        if option.status == "live"
+    )
     return f"""You are a structured-action parser for a zombie survival sandbox.
 The current player is Player {player_num}.
 Strategic cadence: one policy decision normally covers {STRATEGIC_PERIOD_DAYS} days (three weeks). Choose one policy category and state its concrete focus. {action_scope_instruction}
@@ -1510,9 +1539,11 @@ Return exactly one fenced JSON code block and nothing else. The block must conta
     "approach": "unspecified",
     "countermeasures": [],
     "hasFallback": false
-  }}
+  }},
+  "encounterStance": {{ "options": [], "reason": "one short line" }}
 }}
 ```
+Optional encounterStance: Choose the options in priority order that best fit how the plan is written. Valid option ids and labels: {stance_options}.
 Include `targetEntity` only when the action specifically names another player's companion or possession; otherwise omit it entirely or leave it `null`. Never emit an empty placeholder object for an action without an entity claim.
 Use `policy.focus` to state the concrete priority or stance and `policy.commitmentDays` for the intended commitment length. Use `policy.pivotalTiming` as `immediate` when the focus describes an action happening right away, such as attacking or traveling immediately. Use `culmination` when the focus describes building toward an outcome over the commitment, such as gathering resources before founding a settlement. When ambiguous, use `culmination`. {target_instruction}
 Use feasibility `grounded` for wholly plausible requests and `impossible` when the requested effect itself is impossible. Use `partial` only when the request contains both a plausible action and an impossible claim. For `partial`, `groundedAction` is REQUIRED and must contain only the plausible action, with a policy focus that excludes the impossible claim; set `strippedClaim` to that excluded claim. If no meaningful grounded action remains, use `impossible`.
@@ -1546,6 +1577,33 @@ def _sanitize_stripped_claim(value: Any) -> str:
     )
     cleaned = " ".join(cleaned.replace("```", "").split())
     return cleaned[:MAX_STRIPPED_CLAIM_LENGTH].strip()
+
+
+def _validate_encounter_stance(value: Any) -> dict[str, Any]:
+    empty_stance = {"options": [], "reason": ""}
+    if (
+        not isinstance(value, dict)
+        or not isinstance(value.get("options"), list)
+        or not isinstance(value.get("reason"), str)
+    ):
+        return empty_stance
+
+    valid_ids = {
+        option.id
+        for option in load_tactical_options().options
+        if option.status == "live"
+    }
+    options = []
+    for candidate in value["options"]:
+        if not isinstance(candidate, str):
+            continue
+        option_id = candidate.strip()
+        if option_id in valid_ids and option_id not in options:
+            options.append(option_id)
+        if len(options) == 3:
+            break
+    reason = " ".join(value["reason"].replace("\r", " ").replace("\n", " ").split())
+    return {"options": options, "reason": reason[:160].strip()}
 
 
 def _impossible_action(payload: dict[str, Any]) -> StructuredAction:
@@ -1689,6 +1747,7 @@ def _build_action_from_payload(
         policy.pop("planFeatures", None)
         policy.pop("strippedClaim", None)
         policy.pop("_partialFeasibility", None)
+        policy.pop("encounterStance", None)
         if feasibility == "partial":
             stripped_claim = _sanitize_stripped_claim(payload.get("strippedClaim"))
             policy["_partialFeasibility"] = True
@@ -1697,6 +1756,13 @@ def _build_action_from_payload(
         plan_features = PlanFeatures.from_untrusted(action_payload.get("planFeatures"))
         if plan_features is not None:
             policy["planFeatures"] = plan_features.to_dict()
+        encounter_stance = _validate_encounter_stance(
+            payload.get("encounterStance")
+        )
+        if encounter_stance["options"] or encounter_stance["reason"]:
+            if not INTERRUPTS_ENABLED:
+                policy["encounterStance"] = copy.deepcopy(encounter_stance)
+            parameters["encounterStance"] = copy.deepcopy(encounter_stance)
         if policy or plan_features is not None:
             parameters["policy"] = policy
         return (
@@ -1898,7 +1964,16 @@ def _unrest_event_narration_line(event: dict[str, Any]) -> str | None:
     return prefix + "; ".join(included)
 
 
-def _build_ai_narration_prompt(player_num: int, room_state: dict, action: StructuredAction, result: Any, user_text: str, interaction_target: int | None = None) -> str:
+def _build_ai_narration_prompt(
+    player_num: int,
+    room_state: dict,
+    action: StructuredAction,
+    result: Any,
+    user_text: str,
+    interaction_target: int | None = None,
+    *,
+    resolved_context: str | None = None,
+) -> str:
     base_prompt = build_system_prompt(player_num, room_state, interaction_target=interaction_target)
     actor_id = f"player_{player_num}"
     known_world = InformationLayer().get_player_known_world(
@@ -1949,11 +2024,13 @@ def _build_ai_narration_prompt(player_num: int, room_state: dict, action: Struct
         "Reuse these entity ids exactly. Do not contradict a listed status. Never kill, move, or re-stat a world NPC; only simulation engine events can change a world NPC.",
     ])
     action_parameters = {k: v for k, v in action.parameters.items() if v}
+    action_parameters.pop("encounterStance", None)
     action_policy = action_parameters.get("policy")
     stripped_claim = ""
     is_partial = False
     if isinstance(action_policy, dict):
         action_policy = dict(action_policy)
+        action_policy.pop("encounterStance", None)
         is_partial = action_policy.pop("_partialFeasibility", False) is True
         stripped_claim = _sanitize_stripped_claim(action_policy.pop("strippedClaim", ""))
         if action_policy:
@@ -2094,6 +2171,12 @@ def _build_ai_narration_prompt(player_num: int, room_state: dict, action: Struct
                 "Narrate the settled reaction, do not re-decide it."
             )
     prompt_block = "\n".join(prompt_lines)
+    resolved_context_block = (
+        "\nSETTLED ROUND RESULTS (engine facts; narrate these outcomes without changing them):\n"
+        + resolved_context[:1200]
+        if resolved_context
+        else ""
+    )
 
     return f"""{base_prompt}
 
@@ -2109,6 +2192,8 @@ SIMULATION RESULT:
 {result_summary}
 
 {prompt_block}
+
+{resolved_context_block}
 
 Write the narrative first, then output exactly one fenced json block in the schema already described in the system prompt. Do not invent additional state changes beyond what the simulation result describes."""
 
@@ -2208,7 +2293,757 @@ async def room_ws(websocket: WebSocket, room_code: str):
                     state.setdefault("pendingDecisions", {}).pop(str(slot), None)
                     await save_room(room_code, state)
                     await broadcast_state(room_code, state)
-            await _maybe_start_round(room_code)
+
+
+def _round_stats_snapshot(state: dict[str, Any], slot: int) -> dict[str, Any]:
+    world = state.get("world_state", {})
+    player = next(
+                    (
+                        candidate
+                        for candidate in world.get("players", [])
+                        if isinstance(candidate, dict)
+                        and candidate.get("id") == f"player_{slot}"
+                    ),
+                    {},
+    ) if isinstance(world, dict) else {}
+    inventory = player.get("inventory", [])
+    if isinstance(inventory, dict):
+                    inventory_counts = {
+                        str(name): int(count)
+                        for name, count in inventory.items()
+                        if isinstance(count, int) and not isinstance(count, bool)
+                    }
+    elif isinstance(inventory, list):
+                    inventory_counts: dict[str, int] = {}
+                    for item in inventory:
+                        if isinstance(item, str):
+                            inventory_counts[item] = inventory_counts.get(item, 0) + 1
+                        elif isinstance(item, dict) and isinstance(item.get("name"), str):
+                            name = item["name"]
+                            inventory_counts[name] = inventory_counts.get(name, 0) + 1
+    else:
+                    inventory_counts = {}
+    resources = world.get("resources", {}) if isinstance(world, dict) else {}
+    return {
+                    "health": player.get("health"),
+                    "stress": player.get("stress"),
+                    "inventory": inventory_counts,
+                    "resources": copy.deepcopy(resources) if isinstance(resources, dict) else {},
+    }
+
+
+def _round_stat_change_lines(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
+    lines = []
+    for stat in ("health", "stress"):
+                    if before.get(stat) != after.get(stat):
+                        lines.append(f"{stat.capitalize()}: {before.get(stat)} to {after.get(stat)}.")
+    for field_name, label in (("resources", "Resources"), ("inventory", "Inventory")):
+                    old_values = before.get(field_name, {})
+                    new_values = after.get(field_name, {})
+                    changes = []
+                    for name in sorted(set(old_values) | set(new_values)):
+                        old_value = old_values.get(name, 0)
+                        new_value = new_values.get(name, 0)
+                        if old_value != new_value:
+                            changes.append(f"{name} {old_value} to {new_value}")
+                    if changes:
+                        lines.append(f"{label}: {', '.join(changes)}.")
+    return lines
+
+
+def _round_encounter_line(
+    record: dict[str, Any],
+    stance: dict[str, Any],
+    tick: WorldTick,
+) -> str:
+    labels = {
+        option.id: option.label
+        for option in load_tactical_options().options
+        if option.status == "live"
+    }
+    options = stance.get("options", [])
+    planned = " > ".join(labels.get(option_id, option_id) for option_id in options)
+    if not planned:
+        planned = labels.get(get_default_tactical_option_id(), "Hold")
+    outcome_record = record.get("encounterOutcome")
+    outcome_record = outcome_record if isinstance(outcome_record, dict) else {}
+    outcome = outcome_record.get("outcome", "skipped")
+    chosen = record.get("chosenOption")
+    if not isinstance(chosen, str):
+        tactic = outcome_record.get("tacticalOption")
+        chosen = tactic.get("id") if isinstance(tactic, dict) else None
+    used = labels.get(chosen, chosen or labels.get("hold", "Hold"))
+    slot_name = record.get("timeSlot")
+    if not isinstance(slot_name, str):
+        slot_name = tick.slot_name_for_time(str(record.get("time", "00:00")))
+    day = record.get("day", "?")
+    reason = stance.get("reason", "")
+    reason_text = f"; reason: {reason}" if reason else ""
+    return (
+        f"Encounter, day {day} {slot_name}: planned {planned}{reason_text}; "
+        f"used {used}; outcome {outcome}."
+    )
+
+
+def _round_entry_id(room_code: str, round_number: int, slot: int) -> str:
+    digest = hashlib.sha256(
+        f"{room_code}:{round_number}:{slot}".encode("utf-8")
+    ).hexdigest()
+    return f"round-{round_number}-player-{slot}-{digest[:12]}"
+
+
+async def _prepare_round_plan(
+    room_code: str,
+    slot: int,
+    decision: dict[str, Any],
+    snapshot: dict[str, Any],
+) -> dict[str, Any] | None:
+    slot_key = str(slot)
+    player_snapshot = snapshot.get("players", {}).get(slot_key)
+    if not isinstance(player_snapshot, dict):
+        return None
+    text_value = decision.get("text", "wait and observe")
+    text = text_value.strip() if isinstance(text_value, str) else ""
+    if not text:
+        return None
+    player_text_value = decision.get("original_text", text)
+    player_text = player_text_value if isinstance(player_text_value, str) else text
+    target_slot = decision.get("target")
+    websocket = manager.connection_for_slot(room_code, slot)
+    if target_slot is not None and target_slot not in VALID_PLAYERS:
+        if websocket is not None:
+            await websocket.send_json({"type": "error", "message": "Invalid target player."})
+        return None
+    if target_slot == slot:
+        if websocket is not None:
+            await websocket.send_json({"type": "error", "message": "You cannot interact with yourself."})
+        return None
+
+    snapshot_world = WorldState.from_room_state(snapshot)
+    actor_id = f"player_{slot}"
+    parse_error = None
+    raw_parse_response = None
+    exception_raw_response = None
+    parse_feasibility = "grounded"
+    stage_timings = {"parse": 0.0, "engine": 0.0, "narration": 0.0, "summary": 0.0}
+    request_counts: dict[str, int] = {}
+    with track_request_counts() as tracked_counts:
+        parse_started = time.perf_counter()
+        if text.casefold() == "wait and observe":
+            action = StructuredAction(
+                actionId=f"wait-and-observe-{slot}-{snapshot.get('roundNumber', 1)}",
+                actionType="resource_policy",
+                actor=actor_id,
+                target="settlement",
+                parameters={
+                    "policy": {
+                        "focus": "conservation and observation",
+                        "commitmentDays": STRATEGIC_PERIOD_DAYS,
+                        "startDay": snapshot_world.currentDay,
+                        "encounterStance": {"options": [], "reason": ""},
+                    },
+                    "encounterStance": {"options": [], "reason": ""},
+                },
+            )
+        else:
+            (
+                action,
+                parse_error,
+                raw_parse_response,
+                parse_feasibility,
+                exception_raw_response,
+            ) = await _parse_action_with_llm(
+                slot,
+                actor_id,
+                snapshot,
+                text,
+                interaction_target=target_slot,
+                room_code=room_code,
+            )
+        stage_timings["parse"] = round(
+            (time.perf_counter() - parse_started) * 1000,
+            3,
+        )
+
+        fallback_used = False
+        fallback_reason = None
+        if action is None:
+            stance = {"options": [], "reason": ""}
+            action = StructuredAction(
+                actionId=f"policy-fallback-{slot}-{snapshot.get('roundNumber', 1)}",
+                actionType="resource_policy",
+                actor=actor_id,
+                target="settlement",
+                parameters={
+                    "policy": {
+                        "focus": text,
+                        "commitmentDays": STRATEGIC_PERIOD_DAYS,
+                        "startDay": snapshot_world.currentDay,
+                        "encounterStance": copy.deepcopy(stance),
+                    },
+                    "encounterStance": stance,
+                },
+            )
+            fallback_used = True
+            fallback_reason = parse_error or "AI parse did not produce a usable action."
+
+        action.parameters.setdefault(
+            "encounterStance",
+            {"options": [], "reason": ""},
+        )
+        action_policy = action.parameters.get("policy")
+        if isinstance(action_policy, dict) and not INTERRUPTS_ENABLED:
+            action_policy["encounterStance"] = copy.deepcopy(
+                action.parameters["encounterStance"]
+            )
+        if exception_raw_response:
+            append_debug_log(json.dumps({
+                        "event": "player_command_parse_error",
+                        "room": room_code,
+                        "slot": slot,
+                        "provider_response": exception_raw_response,
+                    }, ensure_ascii=False, separators=(",", ":")))
+        _log_player_command_parse(
+            room_code,
+            slot,
+            player_text,
+            raw_parse_response,
+            action,
+            fallback_used,
+            fallback_reason,
+            feasibility=parse_feasibility,
+        )
+
+        next_turn = int(player_snapshot.get("turnCount", 0)) + 1
+        summary_text = None
+        summary_started = time.perf_counter()
+        if next_turn % 10 == 0 and player_snapshot.get("recap"):
+            summary_prompt = build_story_summary_prompt(
+                slot,
+                player_snapshot.get("storySummary", ""),
+                player_snapshot["recap"][:-6] or player_snapshot["recap"],
+            )
+            try:
+                candidate_summary = await call_narrator(
+                    summary_prompt,
+                    "",
+                    purpose="summary",
+                    room_code=room_code,
+                )
+                if candidate_summary:
+                    summary_text = candidate_summary.strip()
+            except NarratorError as exc:
+                append_debug_log(json.dumps({
+                            "event": "story_summary_error",
+                            "room": room_code,
+                            "slot": slot,
+                            "kind": exc.kind,
+                            "status_code": exc.status_code,
+                        }, separators=(",", ":")))
+        stage_timings["summary"] = round(
+            (time.perf_counter() - summary_started) * 1000,
+            3,
+        )
+        request_counts = dict(tracked_counts)
+
+    return {
+        "slot": slot,
+        "text": text,
+        "player_text": player_text,
+        "target_slot": target_slot,
+        "action": action,
+        "summary_text": summary_text,
+        "fallback_used": fallback_used,
+        "exception_raw_response": exception_raw_response,
+        "parse_feasibility": parse_feasibility,
+        "stage_timings": stage_timings,
+        "request_counts": request_counts,
+        "stats_before": _round_stats_snapshot(snapshot, slot),
+        "stance": copy.deepcopy(action.parameters.get(
+                "encounterStance",
+                {"options": [], "reason": ""},
+            )),
+    }
+
+
+def _advance_noninteractive_period_locked(
+    room_code: str,
+    state: dict[str, Any],
+    world_state: WorldState,
+    stances: Mapping[str, list[str]],
+) -> tuple[WorldTick, WorldState]:
+    commitment_days = max(
+        [
+            int(player.get("currentPolicy", {}).get(
+                    "commitmentDays",
+                    STRATEGIC_PERIOD_DAYS,
+                ))
+            for player in world_state.players
+            if isinstance(player, dict)
+            and isinstance(player.get("currentPolicy"), dict)
+        ]
+        or [STRATEGIC_PERIOD_DAYS]
+    )
+    tick = WorldTick(seed=_seed_from_code(room_code), rules="current")
+    queue = WorldEventQueue()
+    updated_world = tick.advance_period(
+        world_state,
+        queue,
+        hours=24 * commitment_days,
+        room_state=state,
+        stances=stances,
+    )
+    _save_period_progress(state, updated_world, tick, queue)
+    state.pop("pausedRun", None)
+    state.pop("interruptChoices", None)
+    state.pop("interruptDeadline", None)
+    _paused_rooms.discard(room_code)
+    return tick, updated_world
+
+
+def _log_resolved_encounter(
+    room_code: str,
+    player_slot: int,
+    time_slot: str,
+    record: dict[str, Any],
+    stance: dict[str, Any],
+) -> None:
+    outcome_record = record.get("encounterOutcome")
+    outcome_record = outcome_record if isinstance(outcome_record, dict) else {}
+    append_debug_log(json.dumps({
+                "event": "round_encounter_resolved",
+                "room": room_code,
+                "player_slot": player_slot,
+                "day": record.get("day"),
+                "slot": time_slot,
+                "stance": copy.deepcopy(stance),
+                "option_used": record.get("chosenOption"),
+                "outcome": outcome_record.get("outcome", "skipped"),
+            }, separators=(",", ":"), ensure_ascii=False))
+
+
+async def _resolve_noninteractive_round(
+    room_code: str,
+    plans: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    engine_started = time.perf_counter()
+    async with get_room_lock(room_code):
+        state = get_room(room_code)
+        if state is None:
+            return []
+        round_number = int(state.get("roundNumber", 1))
+        for plan in plans:
+            slot = plan["slot"]
+            action = plan["action"]
+            slot_key = str(slot)
+            player_state = state["players"][slot_key]
+            player_state.setdefault("pendingEvents", [])
+            player_state["pendingEvents"] = []
+            player_state.setdefault("log", []).append({
+                    "role": "player",
+                    "text": plan["text"],
+                })
+            current_turn = int(player_state.get("turnCount", 0)) + 1
+            player_state["turnCount"] = current_turn
+            summary_text = plan["summary_text"]
+            if summary_text:
+                state["worldEra"] = summary_text
+                if current_turn > int(player_state.get("storySummaryTurn", 0)):
+                    player_state["storySummary"] = summary_text
+                    player_state["storySummaryTurn"] = current_turn
+
+            target_slot = plan["target_slot"]
+            if target_slot is not None:
+                state.setdefault("interactions", []).append({
+                        "actor": slot,
+                        "target": target_slot,
+                        "text": plan["text"],
+                    })
+                state["interactions"] = state["interactions"][-20:]
+                player_state["log"].append({
+                        "role": "system",
+                        "text": f"You attempt to interact with Player {target_slot}.",
+                    })
+            unknown_note = check_unknown_mention(plan["text"])
+            if unknown_note:
+                player_state["log"].append({"role": "system", "text": unknown_note})
+            if plan["exception_raw_response"]:
+                player_state["log"].append({
+                        "role": "system",
+                        "text": "The action parser was unavailable this turn. A fallback action was applied.",
+                    })
+            elif plan["fallback_used"]:
+                player_state["log"].append({
+                        "role": "system",
+                        "text": "The action parser could not interpret that request. A fallback action was applied.",
+                    })
+
+            world_state = WorldState.from_room_state(state)
+            before_world = copy.deepcopy(world_state)
+            action_stance = plan["stance"]
+            engine = SimulationEngine(seed=_seed_from_code(room_code))
+            result = _apply_live_action(
+                engine,
+                world_state,
+                action,
+            )
+            engine.apply_rest_recovery(result, action.actor)
+            apply_action_yield(world_state, result, action)
+            direct_encounters = []
+            if result.encounterOccurred:
+                direct_tick = WorldTick(
+                    seed=_seed_from_code(room_code),
+                    rules="current",
+                )
+                direct_tick.resolve_encounter_after_action(
+                    world_state,
+                    result,
+                    action,
+                    seed=_seed_from_code(room_code),
+                    stance=action_stance.get("options", []),
+                )
+                outcome = getattr(result, "encounterOutcome", None)
+                if isinstance(outcome, dict):
+                    direct_encounters.append({
+                            "playerId": action.actor,
+                            "day": before_world.currentDay,
+                            "time": before_world.currentTime,
+                            "timeSlot": direct_tick.slot_name_for_time(
+                                before_world.currentTime
+                            ),
+                            "chosenOption": (
+                                outcome.get("tacticalOption", {}).get("id")
+                                if isinstance(outcome.get("tacticalOption"), dict)
+                                else get_default_tactical_option_id()
+                            ),
+                            "encounterOutcome": copy.deepcopy(outcome),
+                        })
+
+            if target_slot is not None:
+                relationship_event = _RELATIONSHIP_EVENT_BY_ACTION.get(
+                    action.actionType,
+                    "order",
+                )
+                relationship = _relationship_system.apply_event(
+                    result.updatedWorldState,
+                    action.actor,
+                    f"player_{target_slot}",
+                    relationship_event,
+                    severity=max(1, int(result.encounterProbability * 3)),
+                )
+                if relationship:
+                    player_state["log"].append({
+                            "role": "system",
+                            "text": (
+                                f"Player {target_slot}'s trust in you shifts to "
+                                f"{relationship.get('trust', 0.5):.2f} "
+                                f"(loyalty {relationship.get('loyalty', 0.5):.2f}, "
+                                f"resentment {relationship.get('resentment', 0.0):.2f})."
+                            ),
+                        })
+
+            resolved_target_slot = _resolved_target_slot(action, target_slot)
+            if resolved_target_slot is not None and not result.rejected:
+                target_player = state["players"].get(str(resolved_target_slot))
+                if target_player is not None:
+                    target_player.setdefault("pendingEvents", []).append({
+                            "from": slot,
+                            "summary": (
+                                f"Player {slot} acts regarding you and says: {plan['text']}"
+                            ),
+                        })
+                    target_player["pendingEvents"] = target_player["pendingEvents"][-20:]
+            state["world_state"] = result.updatedWorldState
+            plan.update({
+                    "before_world": before_world,
+                    "result": result,
+                    "direct_encounters": direct_encounters,
+                })
+
+        world_state = WorldState.from_room_state(state)
+        stances = _stances_from_world(world_state)
+        for plan in plans:
+            player_id = f"player_{plan['slot']}"
+            stance = plan["stance"]
+            stances[player_id] = list(stance.get("options", []))
+            player = next(
+                (
+                    candidate for candidate in world_state.players
+                    if isinstance(candidate, dict)
+                    and candidate.get("id") == player_id
+                ),
+                None,
+            )
+            if isinstance(player, dict) and isinstance(player.get("currentPolicy"), dict):
+                player["currentPolicy"]["encounterStance"] = copy.deepcopy(stance)
+        tick, world_state = _advance_noninteractive_period_locked(
+            room_code,
+            state,
+            world_state,
+            stances,
+        )
+        period_encounters = tick.last_resolved_encounters
+        encounter_records_by_slot: dict[int, list[dict[str, Any]]] = {}
+        plan_by_slot = {plan["slot"]: plan for plan in plans}
+        for record in period_encounters:
+            match = re.fullmatch(r"player_(\d+)", str(record.get("playerId", "")))
+            if match is None:
+                continue
+            player_slot = int(match.group(1))
+            plan = plan_by_slot.get(player_slot)
+            if plan is None:
+                continue
+            outcome = record.get("encounterOutcome", {})
+            outcome_slot = outcome.get("slot", {}) if isinstance(outcome, dict) else {}
+            time_slot = (
+                outcome_slot.get("name")
+                if isinstance(outcome_slot, dict)
+                else tick.slot_name_for_time(str(record.get("time", "00:00")))
+            )
+            record["timeSlot"] = time_slot
+            encounter_records_by_slot.setdefault(player_slot, []).append(record)
+            _log_resolved_encounter(
+                room_code,
+                player_slot,
+                str(time_slot),
+                record,
+                plan["stance"],
+            )
+
+        state_after_period = copy.deepcopy(state)
+        completed_plans = []
+        for plan in plans:
+            slot = plan["slot"]
+            result = plan.get("result")
+            if result is None:
+                continue
+            player_state = state["players"][str(slot)]
+            own_encounters = [
+                *plan.get("direct_encounters", []),
+                *encounter_records_by_slot.get(slot, []),
+            ]
+            for record in plan.get("direct_encounters", []):
+                _log_resolved_encounter(
+                    room_code,
+                    slot,
+                    str(record.get("timeSlot", "unknown")),
+                    record,
+                    plan["stance"],
+                )
+            encounter_lines = [
+                _round_encounter_line(record, plan["stance"], tick)
+                for record in own_encounters
+            ]
+            player_known_info = {
+                "location": player_state.get("facts", {}).get("location"),
+                "knownNearbyLocations": player_state.get("facts", {}).get(
+                    "knownNearbyLocations",
+                    [],
+                ),
+                "recap": player_state.get("recap", []),
+                "relationships": world_state.relationships,
+            }
+            action_text = narrate_simulation_result(
+                plan["before_world"].to_dict(),
+                plan["action"],
+                result,
+                player_known_info,
+            )
+            stats_after = _round_stats_snapshot(state, slot)
+            stat_lines = _round_stat_change_lines(plan["stats_before"], stats_after)
+            period_outcome = tick.last_period_outcome
+            period_line = (
+                f"Period outcome: {period_outcome.get('outcomeTier')} after "
+                f"{period_outcome.get('daysResolved')} days."
+                if period_outcome
+                else ""
+            )
+            entry_lines = [
+                action_text,
+                period_line,
+                *encounter_lines,
+                *stat_lines,
+            ]
+            deterministic_text = " ".join(line for line in entry_lines if line)
+            entry = {
+                "entryId": _round_entry_id(room_code, round_number, slot),
+                "role": "narrator",
+                "text": deterministic_text,
+                "narrating": True,
+                "fallback": True,
+                "rejected": result.rejected,
+                "rejectionReason": result.rejectionReason,
+                "physicallyImpossible": result.physicallyImpossible,
+            }
+            player_state.setdefault("log", []).append(entry)
+            plan["entry_id"] = entry["entryId"]
+            plan["encounter_lines"] = encounter_lines
+            plan["deterministic_text"] = deterministic_text
+            plan["stats_after"] = stats_after
+            plan["after_state"] = copy.deepcopy(state_after_period)
+            plan["engine_ms"] = round((time.perf_counter() - engine_started) * 1000, 3)
+            plan["stage_timings"]["engine"] = plan["engine_ms"]
+            plan["resolved_context"] = "\n".join([
+                    f"Action outcome: {action_text}",
+                    *(encounter_lines or ["No encounters were resolved for this player."]),
+                    *(stat_lines or ["No health, stress, inventory, or resource changes."]),
+                    period_line,
+                ]).strip()
+            completed_plans.append(plan)
+
+        await save_room(room_code, state)
+    return completed_plans
+
+
+def _append_round_turn_usage(
+    room_code: str,
+    plan: dict[str, Any],
+    narration_counts: dict[str, int],
+) -> None:
+    request_counts = dict(plan.get("request_counts", {}))
+    for purpose, count in narration_counts.items():
+        request_counts[purpose] = request_counts.get(purpose, 0) + count
+    timings = dict(plan.get("stage_timings", {}))
+    append_debug_log(json.dumps({
+                "event": "player_turn_llm_usage",
+                "room": room_code,
+                "slot": plan["slot"],
+                "duration_ms": round(sum(timings.values()), 3),
+                "stage_timings_ms": timings,
+                "requests_by_purpose": {
+                    purpose: request_counts.get(purpose, 0)
+                    for purpose in ("parse", "narration", "summary")
+                },
+                "requests_total": sum(request_counts.values()),
+            }, separators=(",", ":"), ensure_ascii=False))
+
+
+async def _narrate_round_entry(
+    room_code: str,
+    plan: dict[str, Any],
+) -> None:
+    slot = plan["slot"]
+    narration_started = time.perf_counter()
+    narration_counts: dict[str, int] = {}
+    narrative = None
+    narration_payload = None
+    narration_error = None
+    try:
+        prompt = _build_ai_narration_prompt(
+            slot,
+            plan["after_state"],
+            plan["action"],
+            plan["result"],
+            plan["text"],
+            interaction_target=plan["target_slot"],
+            resolved_context=plan["resolved_context"],
+        )
+        with track_request_counts() as tracked_counts:
+            try:
+                raw_narrative = await call_narrator(
+                    prompt,
+                    "",
+                    purpose="narration",
+                    room_code=room_code,
+                )
+                narrative, narration_payload = parse_reply(
+                    raw_narrative,
+                    room_code=room_code,
+                )
+            except NarratorError as exc:
+                narration_error = exc
+            narration_counts = dict(tracked_counts)
+        if not narrative:
+            narration_payload = None
+            if narration_error is None:
+                narration_error = NarratorError(
+                    "empty",
+                    "narration",
+                    "Gemini",
+                    GEMINI_MODEL,
+                )
+    finally:
+        plan["stage_timings"]["narration"] = round(
+            (time.perf_counter() - narration_started) * 1000,
+            3,
+        )
+
+    if narration_error is not None:
+        append_debug_log(json.dumps({
+                    "event": "narration_error",
+                    "room": room_code,
+                    "slot": slot,
+                    "kind": narration_error.kind,
+                    "status_code": narration_error.status_code,
+                    "finish_reason": narration_error.finish_reason,
+                }, separators=(",", ":")))
+
+    async with get_room_lock(room_code):
+        state = get_room(room_code)
+        if state is None:
+            _append_round_turn_usage(room_code, plan, narration_counts)
+            return
+        player_state = state.get("players", {}).get(str(slot))
+        if not isinstance(player_state, dict):
+            _append_round_turn_usage(room_code, plan, narration_counts)
+            return
+        entry = next(
+            (
+                item for item in player_state.get("log", [])
+                if isinstance(item, dict)
+                and item.get("entryId") == plan["entry_id"]
+            ),
+            None,
+        )
+        if entry is None:
+            _append_round_turn_usage(room_code, plan, narration_counts)
+            return
+        entry["narrating"] = False
+        entry["fallback"] = not bool(narrative)
+        if narrative:
+            entry["text"] = narrative
+            merge_state(state, slot, narration_payload)
+        else:
+            player_state.setdefault("log", []).append({
+                    "role": "system",
+                    "text": "The narrator was unavailable this turn. Your action was applied; see your stats and the period summary.",
+                })
+        await save_room(room_code, state)
+        owner_state = build_client_state(state, slot)
+        updated_entry = copy.deepcopy(entry)
+
+    websocket = manager.connection_for_slot(room_code, slot)
+    if websocket is not None:
+        await _send_player_entry_update(room_code, slot, updated_entry)
+        await websocket.send_json({"type": "state", "state": owner_state})
+    _append_round_turn_usage(room_code, plan, narration_counts)
+
+
+async def _run_noninteractive_round(
+    room_code: str,
+    decisions: dict[int, dict[str, Any]],
+) -> None:
+    snapshot = get_room(room_code)
+    if snapshot is None:
+        return
+    snapshot = copy.deepcopy(snapshot)
+    plans = []
+    for slot in sorted(decisions):
+        plan = await _prepare_round_plan(
+            room_code,
+            slot,
+            decisions[slot],
+            snapshot,
+        )
+        if plan is not None:
+            plans.append(plan)
+
+    completed_plans = await _resolve_noninteractive_round(room_code, plans)
+    await _complete_round(room_code, True)
+    for plan in completed_plans:
+        task = asyncio.create_task(_narrate_round_entry(room_code, plan))
+        _round_narration_tasks.add(task)
+        task.add_done_callback(_round_narration_tasks.discard)
 
 
 async def handle_claim_slot(room_code: str, websocket: WebSocket, msg: dict):
@@ -2313,26 +3148,30 @@ async def _round_timeout(room_code: str, round_number: int) -> None:
 
 async def _run_round(room_code: str, decisions: dict[int, str]) -> None:
     try:
-        for slot in sorted(decisions):
-            websocket = manager.connection_for_slot(room_code, slot)
-            if websocket is not None:
-                await _process_decision(
-                    room_code,
-                    websocket,
-                    {
-                        "type": "decision",
-                        "slot": slot,
-                        "text": decisions[slot].get("text", "wait and observe"),
-                        "original_text": decisions[slot].get(
-                            "original_text", decisions[slot].get("text", "wait and observe")
-                        ),
-                        "target_slot": decisions[slot].get("target"),
-                        "defer_period_tick": True,
-                    },
-                )
+        if INTERRUPTS_ENABLED:
+            for slot in sorted(decisions):
+                websocket = manager.connection_for_slot(room_code, slot)
+                if websocket is not None:
+                    await _process_decision(
+                        room_code,
+                        websocket,
+                        {
+                            "type": "decision",
+                            "slot": slot,
+                            "text": decisions[slot].get("text", "wait and observe"),
+                            "original_text": decisions[slot].get(
+                                "original_text",
+                                decisions[slot].get("text", "wait and observe"),
+                            ),
+                            "target_slot": decisions[slot].get("target"),
+                            "defer_period_tick": True,
+                        },
+                    )
 
-        if await _advance_policy_period(room_code):
-            await _complete_round(room_code)
+            if await _advance_policy_period(room_code):
+                await _complete_round(room_code)
+        else:
+            await _run_noninteractive_round(room_code, decisions)
     finally:
         _round_processing.discard(room_code)
         await _maybe_start_round(room_code)
@@ -2382,6 +3221,22 @@ def _save_period_progress(
             })
 
 
+def _stances_from_world(world_state: WorldState) -> dict[str, list[str]]:
+    stances: dict[str, list[str]] = {}
+    for player in world_state.players:
+        if not isinstance(player, dict) or not isinstance(player.get("id"), str):
+            continue
+        policy = player.get("currentPolicy")
+        raw_stance = policy.get("encounterStance") if isinstance(policy, dict) else None
+        options = raw_stance.get("options") if isinstance(raw_stance, dict) else None
+        stances[player["id"]] = (
+            [option_id for option_id in options if isinstance(option_id, str)]
+            if isinstance(options, list)
+            else []
+        )
+    return stances
+
+
 def _schedule_interrupt_timeout(room_code: str, paused: dict[str, Any], deadline: str) -> None:
     existing = _interrupt_timeout_tasks.pop(room_code, None)
     if existing is not None and existing is not asyncio.current_task():
@@ -2409,6 +3264,8 @@ async def _interrupt_timeout(
     version: int,
     deadline: str,
 ) -> None:
+    if not INTERRUPTS_ENABLED:
+        return
     try:
         delay = _interrupt_seconds_until(deadline)
         await asyncio.sleep(delay)
@@ -2424,6 +3281,8 @@ async def _interrupt_timeout(
 
 
 async def _announce_awaiting_paused_runs() -> None:
+    if not INTERRUPTS_ENABLED:
+        return
     for room_code in sorted(_paused_rooms):
         async with get_room_lock(room_code):
             state = get_room(room_code)
@@ -2438,6 +3297,8 @@ async def _announce_awaiting_paused_runs() -> None:
 
 
 async def _announce_paused_run(room_code: str, _state: dict[str, Any]) -> None:
+    if not INTERRUPTS_ENABLED:
+        return
     if room_code in _pause_announcements_in_progress:
         return
     async with get_room_lock(room_code):
@@ -2515,21 +3376,32 @@ async def _announce_paused_run(room_code: str, _state: dict[str, Any]) -> None:
         _pause_announcements_in_progress.discard(room_code)
 
 
-async def _complete_round(room_code: str) -> None:
+async def _complete_round(
+    room_code: str,
+    state_before_complete: bool = False,
+) -> None:
     async with get_room_lock(room_code):
         state = get_room(room_code)
         if state is None:
             return
         state["roundNumber"] = int(state.get("roundNumber", 1)) + 1
         await save_room(room_code, state)
-        await manager.broadcast(room_code, {
+        round_complete = {
             "type": "round_complete",
             "roundNumber": state["roundNumber"],
-        })
-        await broadcast_state(room_code, state)
+        }
+        if state_before_complete:
+            await broadcast_state(room_code, state)
+            await manager.broadcast(room_code, round_complete)
+        else:
+            await manager.broadcast(room_code, round_complete)
+            await broadcast_state(room_code, state)
 
 
-async def _advance_policy_period(room_code: str) -> bool:
+async def _advance_policy_period(
+    room_code: str,
+    stances: Mapping[str, list[str]] | None = None,
+) -> bool:
     paused_state = None
     async with get_room_lock(room_code):
         state = get_room(room_code)
@@ -2546,12 +3418,22 @@ async def _advance_policy_period(room_code: str) -> bool:
         )
         tick = WorldTick(seed=_seed_from_code(room_code), rules="current")
         queue = WorldEventQueue()
-        world_state, paused = tick.advance_period_until_interrupt(
-            world_state,
-            queue,
-            hours=24 * commitment_days,
-            room_state=state,
-        )
+        if INTERRUPTS_ENABLED:
+            world_state, paused = tick.advance_period_until_interrupt(
+                world_state,
+                queue,
+                hours=24 * commitment_days,
+                room_state=state,
+            )
+        else:
+            world_state = tick.advance_period(
+                world_state,
+                queue,
+                hours=24 * commitment_days,
+                room_state=state,
+                stances=stances if stances is not None else _stances_from_world(world_state),
+            )
+            paused = None
         _save_period_progress(state, world_state, tick, queue)
         if paused is not None:
             paused.queued_events.clear()
@@ -2581,6 +3463,12 @@ async def handle_interrupt_choice(
     websocket: WebSocket,
     msg: dict[str, Any],
 ) -> None:
+    if not INTERRUPTS_ENABLED:
+        await websocket.send_json({
+            "type": "error",
+            "message": "Interrupt decisions are disabled.",
+        })
+        return
     slot = manager.slot_for(room_code, websocket)
     if slot is None:
         await websocket.send_json({
@@ -2869,6 +3757,8 @@ def _queue_resolved_encounters(
     records: list[dict[str, Any]],
     timing: dict[str, Any],
 ) -> None:
+    if not INTERRUPTS_ENABLED:
+        return
     if not isinstance(before_state, dict) or not isinstance(after_state, dict):
         return
     valid_records = [
@@ -2961,6 +3851,8 @@ async def _narrate_resolved_encounters(
     records: list[dict[str, Any]],
     timing: dict[str, Any] | None = None,
 ) -> None:
+    if not INTERRUPTS_ENABLED:
+        return
     if not isinstance(before_state, dict) or not isinstance(after_state, dict):
         return
     started = time.perf_counter()
@@ -3163,6 +4055,8 @@ async def _resume_paused_period(
     *,
     timed_out: bool,
 ) -> None:
+    if not INTERRUPTS_ENABLED:
+        return
     resume_started = time.perf_counter()
     next_paused_state = None
     before_state = None
@@ -3687,7 +4581,7 @@ async def _process_decision_turn(
             room_code=room_code,
         )
     except NarratorError as exc:
-        narration = None
+        narrative = None
         narration_payload = None
         narration_error = exc
     stage_timings["narration"] = round(

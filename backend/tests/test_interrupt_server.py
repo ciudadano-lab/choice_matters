@@ -4,8 +4,14 @@ import json
 from datetime import datetime, timedelta
 
 import main
+import pytest
 from game_data import fresh_room_state
 from world_tick import PausedRun, PendingEncounter, WorldEvent, WorldEventQueue
+
+
+@pytest.fixture(autouse=True)
+def enable_interactive_interrupts(monkeypatch):
+    monkeypatch.setattr(main, "INTERRUPTS_ENABLED", True)
 
 
 class FakeWebSocket:

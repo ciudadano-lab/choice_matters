@@ -6,7 +6,7 @@ import json
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Mapping
 
 BACKEND_DIR = Path(__file__).resolve().parent
 if str(BACKEND_DIR) not in sys.path:
@@ -258,6 +258,26 @@ def _choice_for_pending(
     return True, choice
 
 
+def _choose_tactical_option_for_stance(
+    pending: PendingEncounter | dict[str, Any],
+    world: WorldState | dict[str, Any],
+    stance: list[str],
+) -> str:
+    pending_data = pending.to_dict() if isinstance(pending, PendingEncounter) else pending
+    available_ids = {
+        option["id"]
+        for option in get_available_tactical_options(pending_data, world)
+    }
+    return next(
+        (
+            option_id
+            for option_id in stance
+            if isinstance(option_id, str) and option_id in available_ids
+        ),
+        get_default_tactical_option_id(),
+    )
+
+
 def _copy_world_state(world_state: WorldState | dict[str, Any]) -> WorldState:
     if isinstance(world_state, WorldState):
         return copy.deepcopy(world_state)
@@ -486,6 +506,26 @@ class WorldTick:
             create_period_summary=create_period_summary,
         )
 
+    def advance_period(
+        self,
+        world_state: WorldState | dict[str, Any],
+        event_queue: WorldEventQueue,
+        *,
+        hours: int = 24,
+        room_state: dict[str, Any] | None = None,
+        stances: Mapping[str, list[str]] | None = None,
+    ) -> WorldState:
+        world, _ = self._run_period(
+            world_state,
+            event_queue,
+            period_days=max(1, hours // 24),
+            interactive=False,
+            room_state=room_state,
+            create_period_summary=True,
+            stances=stances,
+        )
+        return world
+
     def resume_period(
         self,
         world_state: WorldState | dict[str, Any],
@@ -529,6 +569,7 @@ class WorldTick:
         create_period_summary: bool,
         paused_run: PausedRun | None = None,
         choices: dict[str, Any] | None = None,
+        stances: Mapping[str, list[str]] | None = None,
     ) -> tuple[WorldState, PausedRun | None]:
         self.last_resolved_encounters = []
         world = _copy_world_state(world_state)
@@ -580,6 +621,7 @@ class WorldTick:
                 current_slot_results,
                 decisions,
                 use_bot_policy=False,
+                stances=stances,
             )
             decisions = {}
             current_day_results.extend(current_slot_results)
@@ -654,6 +696,7 @@ class WorldTick:
                 slot_records,
                 decisions,
                 use_bot_policy=not interactive,
+                stances=stances,
             )
             current_day_results.extend(slot_records)
             old_day = world.currentDay
@@ -1016,10 +1059,18 @@ class WorldTick:
         choices: dict[str, Any],
         *,
         use_bot_policy: bool,
+        stances: Mapping[str, list[str]] | None = None,
     ) -> WorldState:
         for item in sorted(pending, key=lambda encounter: encounter.player_id):
             choice_supplied, choice = _choice_for_pending(choices, item)
-            if not choice_supplied:
+            if stances is not None:
+                stance = stances.get(item.player_id, [])
+                choice = _choose_tactical_option_for_stance(
+                    item,
+                    world,
+                    stance if isinstance(stance, list) else [],
+                )
+            elif not choice_supplied:
                 choice = (
                     self._choose_tactical_option_for_bot(item, world)
                     if use_bot_policy
@@ -1651,6 +1702,7 @@ class WorldTick:
         *,
         seed: int | None = None,
         chosen_option: str | None = None,
+        stance: list[str] | None = None,
     ) -> Any:
         if not result.encounterOccurred:
             return result
@@ -1683,11 +1735,19 @@ class WorldTick:
             "stepIndex": step_index,
             "rollLog": roll_log,
         }
-        resolution_state = (
-            result.updatedWorldState
-            if chosen_option is not None
-            else state
-        )
+        if stance is not None:
+            resolution_state = WorldState.from_dict(result.updatedWorldState)
+            chosen_option = _choose_tactical_option_for_stance(
+                pending,
+                resolution_state,
+                stance,
+            )
+        else:
+            resolution_state = (
+                result.updatedWorldState
+                if chosen_option is not None
+                else state
+            )
         outcome, reason = resolve_pending_encounter(
             pending,
             resolution_state,

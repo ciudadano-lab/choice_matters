@@ -69,6 +69,10 @@ _request_counts: contextvars.ContextVar[dict[str, int] | None] = contextvars.Con
     "llm_request_counts",
     default=None,
 )
+_prompt_size_estimate: contextvars.ContextVar[int | None] = contextvars.ContextVar(
+    "llm_prompt_size_estimate",
+    default=None,
+)
 _debug_logger: Callable[[str], None] | None = None
 _daily_request_lock = threading.Lock()
 _daily_request_date = datetime.now(timezone.utc).date()
@@ -140,6 +144,9 @@ def _log_call(
         "duration_ms": round((time.perf_counter() - started) * 1000, 3),
         "request_sent": request_sent,
     }
+    prompt_size_estimate = _prompt_size_estimate.get()
+    if prompt_size_estimate is not None:
+        record["prompt_size_estimate_tokens"] = prompt_size_estimate
     if provider == "gemini":
         record["finishReason"] = finish_reason
     else:
@@ -219,7 +226,7 @@ def _count_http_request(purpose: str) -> None:
     _record_request(purpose)
 
 
-async def call_narrator(
+async def _call_narrator_impl(
     system_prompt: str,
     user_text: str,
     *,
@@ -644,3 +651,23 @@ async def call_narrator(
             return text
 
     raise AssertionError("HTTP attempt loop exited unexpectedly")
+
+
+async def call_narrator(
+    system_prompt: str,
+    user_text: str,
+    *,
+    purpose: str = "narration",
+    room_code: str | None = None,
+) -> str:
+    prompt_characters = len(system_prompt) + len(user_text or "begin")
+    token = _prompt_size_estimate.set(max(1, (prompt_characters + 3) // 4))
+    try:
+        return await _call_narrator_impl(
+            system_prompt,
+            user_text,
+            purpose=purpose,
+            room_code=room_code,
+        )
+    finally:
+        _prompt_size_estimate.reset(token)

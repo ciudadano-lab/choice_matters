@@ -31,6 +31,8 @@ def test_phase_a_prompt_exposes_policy_taxonomy_and_strategic_cadence():
     assert '"feasibility": "grounded|partial|impossible"' in prompt
     assert "groundedAction" in prompt
     assert "Instant mind-reading or telepathy" in prompt
+    assert "Choose the options in priority order that best fit how the plan is written." in prompt
+    assert "investigate: Investigate" in prompt
 
 
 def test_phase_a_policy_payload_is_preserved_in_action_parameters():
@@ -48,6 +50,86 @@ def test_phase_a_policy_payload_is_preserved_in_action_parameters():
     assert error is None
     assert action.actionType == "resource_policy"
     assert action.parameters["policy"]["commitmentDays"] == 21
+
+
+def test_encounter_stance_is_validated_and_stored_with_the_action():
+    reason = " first line\nsecond line " + ("x" * 170)
+    stance = main._validate_encounter_stance({
+        "options": [
+            "unknown",
+            " hide ",
+            "hide",
+            "fight",
+            "eat",
+            "hold",
+        ],
+        "reason": reason,
+    })
+    assert stance["options"] == ["hide", "fight", "eat"]
+    assert "\n" not in stance["reason"]
+    assert len(stance["reason"]) == 160
+    assert main._validate_encounter_stance(None) == {"options": [], "reason": ""}
+    assert main._validate_encounter_stance({
+        "options": "hide",
+        "reason": "invalid options",
+    }) == {"options": [], "reason": ""}
+
+    action, error = _build_action_from_payload({
+        "actionId": "policy-with-stance",
+        "actionType": "resource_policy",
+        "actor": "player_1",
+        "target": "settlement",
+        "policy": {"focus": "prepare and hide"},
+        "planFeatures": {"approach": "quiet"},
+        "encounterStance": {
+            "options": ["hide", "unknown", "hide", "hold"],
+            "reason": "Stay quiet.",
+        },
+    })
+
+    assert error is None
+    assert action.parameters["encounterStance"] == {
+        "options": ["hide", "hold"],
+        "reason": "Stay quiet.",
+    }
+    assert action.parameters["policy"]["encounterStance"] == {
+        "options": ["hide", "hold"],
+        "reason": "Stay quiet.",
+    }
+
+
+def test_merge_state_only_accepts_narration_score_deltas(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(main, "_logged_unknown_fact_keys", set())
+    state = fresh_room_state(seed=414)
+    facts = state["players"]["1"]["facts"]
+    original_day = facts["day"]
+    original_population = facts["population"]
+
+    for _ in range(2):
+        main.merge_state(state, 1, {
+            "facts_delta": {
+                "day": 80,
+                "population": -50,
+                "survivalScore": 12,
+                "ethicsScore": -15,
+                "inventedFact": "must not be stored",
+            },
+        })
+
+    assert facts["day"] == original_day
+    assert facts["population"] == original_population
+    assert facts["survivalScore"] == 10
+    assert facts["ethicsScore"] == 0
+    assert "inventedFact" not in facts
+    log_lines = (tmp_path / "decision_errors.log").read_text(
+        encoding="utf-8"
+    ).splitlines()
+    assert len(log_lines) == 1
+    assert json.loads(log_lines[0].split(" ", 2)[-1]) == {
+        "event": "ignored_narration_fact_key",
+        "key": "inventedFact",
+    }
 
 
 def test_policy_action_type_is_normalized_before_validation():
