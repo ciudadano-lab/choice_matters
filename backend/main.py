@@ -2132,7 +2132,7 @@ def _build_ai_narration_prompt(
             if prior_period:
                 prompt_lines.append(
                     "Prior strategic-period result and accumulated developments are settled context: "
-                    f"{prior_period}. Do not contradict them."
+                    f"{ {k: prior_period[k] for k in ('periodDays', 'daysResolved') if k in prior_period} }. Do not contradict them."
                 )
                 daily_outcomes = prior_period.get("dailyOutcomes", [])
                 period_encounters = [
